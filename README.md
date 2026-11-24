@@ -79,6 +79,36 @@ print(rag.answer("How many days do customers have to request a refund?"))
 The tests need no network access or credentials. The Azure adapters are tested against a
 recording fake transport.
 
+## Integrated application (C06)
+
+The FastAPI backend (`knowledge_rag.api`) runs over the service layer
+(`knowledge_rag.service`). The Streamlit reviewer UI (`streamlit_app.py`) calls that
+backend over HTTP. The execution mode is explicit: `KNOWLEDGE_RAG_MODE=offline` (the
+default; no credentials) or `live` (validated `AZURE_*` settings). The mode never falls
+back. Install the app dependencies with `pip install -r requirements-app.txt`.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn knowledge_rag.api:app --host 127.0.0.1 --port 8000
+```
+
+```powershell
+.\.venv\Scripts\streamlit.exe run streamlit_app.py
+```
+
+Both commands need `src` on `PYTHONPATH`. For Docker and Azure Container Apps (not yet
+deployed), see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). For the verified state of each
+milestone, see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+
+### Public recruiter demo (D1)
+
+`KNOWLEDGE_RAG_PUBLIC_DEMO=true` (the container image default) turns the app into an
+anonymous public demonstration. The server enforces OFFLINE mode, refuses caller-supplied
+documents, preloads the approved samples, and applies a request-rate budget. The UI says
+that answers are deterministic, not live Azure AI output. The image is published only to
+a **private** GHCR package and deployed by digest to Azure Container Apps. See
+[docs/PUBLIC_DEMO_SECURITY.md](docs/PUBLIC_DEMO_SECURITY.md) for the security and cost
+model and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the D2 procedure.
+
 ## Azure configuration requirements
 
 Environment variables (never commit them; `.env` is git-ignored):

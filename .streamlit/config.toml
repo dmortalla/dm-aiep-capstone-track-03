@@ -1,0 +1,29 @@
+# Streamlit settings for the C06 UI, hardened for the D1 public demonstration.
+# Verified against `streamlit config show` for Streamlit 1.67.0.
+
+[browser]
+# Default is true. Do not send usage statistics to Streamlit.
+gatherUsageStats = false
+
+[server]
+headless = true
+# Loopback by default; containers override with --server.address=0.0.0.0.
+address = "127.0.0.1"
+# The app has no file uploader; keep upload and WebSocket message budgets small.
+maxUploadSize = 1
+maxMessageSize = 5
+# Keep the browser-side protections on (these are the defaults, stated explicitly).
+enableXsrfProtection = true
+enableCORS = true
+# No programmatic agent control surface and no static file serving in public.
+enableAgentApi = false
+enableStaticServing = false
+# No source watching or rerun-on-save in a deployed container.
+fileWatcherType = "none"
+runOnSave = false
+
+[client]
+# Default is "full". Show generic messages in the browser; details go to the console only.
+showErrorDetails = "none"
+# Hide developer options (including the "Deploy" button) from anonymous viewers.
+toolbarMode = "viewer"
