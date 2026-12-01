@@ -22,7 +22,12 @@ FastAPI's built-in OpenTelemetry instrumentation is explicitly disabled. That
 includes OTLP auto-configuration from environment variables, so no telemetry
 leaves the process.
 
-Every request except the ``/health`` and ``/ready`` probes counts against one
+LIVE BYOK routes (``/api/v1/live/*``) exist only to serve the UI. With BYOK
+disabled they return 403 ``not_permitted``. LIVE errors use fixed codes and
+messages, and submitted keys are never echoed. ``POST /api/v1/live/revoke``
+uses a separately bounded request budget. It takes no keys or provider calls.
+
+Other requests except the ``/health`` and ``/ready`` probes count against one
 process-wide sliding-window limit (:data:`RATE_LIMIT_REQUESTS` per
 :data:`RATE_LIMIT_WINDOW_SECONDS`). In the deployed topology the Streamlit
 container is the API's only client, so client addresses carry no
@@ -40,14 +45,20 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict
 from threading import Lock
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, SecretStr, StringConstraints
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from knowledge_rag.byok import (
+    MAX_ENDPOINT_CHARS,
+    LiveCapacityError,
+    LiveError,
+    LiveProviderError,
+)
 from knowledge_rag.errors import CitationError, InvalidInputError, ProviderError
 from knowledge_rag.models import Document
 from knowledge_rag.service import (
@@ -64,9 +75,17 @@ API_VERSION = "0.7.0"
 MAX_REQUEST_BYTES = 2_500_000
 RATE_LIMIT_REQUESTS = 120
 RATE_LIMIT_WINDOW_SECONDS = 60.0
+REVOKE_RATE_LIMIT_REQUESTS = 60
+MAX_REVOKE_REQUEST_BYTES = 512
 _UNMETERED_PATHS = frozenset({"/health", "/ready"})
+LIVE_REVOKE_PATH = "/api/v1/live/revoke"
 _VALIDATION_FIELDS = frozenset(
-    {"body", "question", "top_k", "names", "documents", "source", "text"}
+    {
+        "body", "question", "top_k", "names", "documents", "source", "text",
+        "connection", "consent", "cost_acknowledged", "session_handle", "authorization",
+        "search_endpoint", "search_index", "search_query_key", "openai_endpoint",
+        "openai_api_key", "embedding_deployment", "chat_deployment", "vector_field",
+    }
 )
 TELEMETRY_DISABLED: dict[str, bool] = {
     "tracing": False,
@@ -117,6 +136,80 @@ class DocumentIngestRequest(_Strict):
     """Caller-supplied documents to ingest."""
 
     documents: list[DocumentIn] = Field(min_length=1, max_length=MAX_DOCUMENTS_PER_INGEST)
+
+
+_LiveText = Annotated[str, StringConstraints(min_length=1, max_length=MAX_ENDPOINT_CHARS)]
+_LiveKey = Annotated[SecretStr, Field(min_length=16, max_length=256)]
+_Handle = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+def _require_consent(value: object) -> Literal[True]:
+    if value is not True:
+        raise ValueError("Explicit consent is required")
+    return True
+
+
+_Consent = Annotated[Literal[True], BeforeValidator(_require_consent)]
+
+
+class LiveConnectionIn(_Strict):
+    """A user-supplied BYOK connection. Keys are masked as ``SecretStr``.
+
+    Only these fields exist: no URLs beyond the two endpoints, no API versions,
+    headers, proxies or model parameters.
+    """
+
+    search_endpoint: _LiveText
+    search_index: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    search_query_key: _LiveKey
+    openai_endpoint: _LiveText
+    openai_api_key: _LiveKey
+    embedding_deployment: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    chat_deployment: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    vector_field: Annotated[str, StringConstraints(min_length=1, max_length=128)] = (
+        "content_vector"
+    )
+
+    def fields(self) -> dict[str, str]:
+        """Return the raw field values for the service (keys unmasked, never logged)."""
+        return {
+            "search_endpoint": self.search_endpoint,
+            "search_index": self.search_index,
+            "search_query_key": self.search_query_key.get_secret_value(),
+            "openai_endpoint": self.openai_endpoint,
+            "openai_api_key": self.openai_api_key.get_secret_value(),
+            "embedding_deployment": self.embedding_deployment,
+            "chat_deployment": self.chat_deployment,
+            "vector_field": self.vector_field,
+        }
+
+
+class LiveValidateRequest(_Strict):
+    """Validate a connection. Consent and cost acknowledgement must be ``true``."""
+
+    connection: LiveConnectionIn
+    consent: _Consent
+    cost_acknowledged: _Consent
+    session_handle: _Handle | None = Field(default=None, repr=False)
+
+
+class LiveRunRequest(_Strict):
+    """Run one authorized LIVE operation."""
+
+    connection: LiveConnectionIn
+    consent: _Consent
+    cost_acknowledged: _Consent
+    session_handle: _Handle = Field(repr=False)
+    authorization: Annotated[str, StringConstraints(min_length=1, max_length=512)] = (
+        Field(repr=False)
+    )
+    question: Question
+
+
+class LiveRevokeRequest(_Strict):
+    """Revoke a session's LIVE authorization. Carries no keys."""
+
+    session_handle: _Handle = Field(repr=False)
 
 
 def _error(
@@ -177,14 +270,17 @@ class _HttpBoundary:
     def __init__(self, app: ASGIApp, limiter: RateLimiter) -> None:
         self.app = app
         self.limiter = limiter
+        self.revoke_limiter = RateLimiter(REVOKE_RATE_LIMIT_REQUESTS, RATE_LIMIT_WINDOW_SECONDS)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         is_probe = scope["method"] == "GET" and scope["path"] in _UNMETERED_PATHS
-        if not is_probe and not self.limiter.allow():
-            retry = {"Retry-After": str(self.limiter.retry_after())}
+        is_revoke = scope["method"] == "POST" and scope["path"] == LIVE_REVOKE_PATH
+        limiter = self.revoke_limiter if is_revoke else self.limiter
+        if not is_probe and not limiter.allow():
+            retry = {"Retry-After": str(limiter.retry_after())}
             await _error(
                 429, "rate_limited", "Too many requests. Try again shortly.", headers=retry
             )(scope, receive, send)
@@ -199,13 +295,14 @@ class _HttpBoundary:
 
         try:
             if scope["method"] == "POST":
+                body_limit = MAX_REVOKE_REQUEST_BYTES if is_revoke else MAX_REQUEST_BYTES
                 body = bytearray()
                 while True:
                     message = await receive()
                     if message["type"] == "http.disconnect":
                         return
                     chunk = message.get("body", b"")
-                    if len(body) + len(chunk) > MAX_REQUEST_BYTES:
+                    if len(body) + len(chunk) > body_limit:
                         await _error(413, "request_too_large", "Request body is too large.")(
                             scope, receive, track_send
                         )
@@ -284,6 +381,18 @@ def create_app(service: KnowledgeService | None = None) -> FastAPI:
     async def _not_permitted(_request: Request, _exc: OperationNotPermittedError) -> JSONResponse:
         return _error(403, "not_permitted", "This operation is disabled in this deployment.")
 
+    @app.exception_handler(LiveError)
+    async def _live(_request: Request, exc: LiveError) -> JSONResponse:
+        headers = (
+            {"Retry-After": str(exc.retry_after)} if isinstance(exc, LiveCapacityError) else None
+        )
+        return _error(exc.http_status, exc.code, exc.public_message, headers=headers)
+
+    @app.exception_handler(LiveProviderError)
+    async def _live_provider(_request: Request, exc: LiveProviderError) -> JSONResponse:
+        _log.warning("LIVE provider failure: %s", exc.category)
+        return _error(exc.http_status, exc.code, exc.public_message)
+
     @app.exception_handler(CitationError)
     async def _citation(_request: Request, _exc: CitationError) -> JSONResponse:
         return _error(502, "answer_rejected", "The generated answer failed citation checks.")
@@ -326,6 +435,7 @@ def create_app(service: KnowledgeService | None = None) -> FastAPI:
             "samples": list(s.samples),
             "missing_settings": list(s.missing_settings),
             "public_demo": s.public_demo,
+            "byok_enabled": s.byok_enabled,
         }
 
     @app.post("/api/v1/ingest/samples")
@@ -363,6 +473,58 @@ def create_app(service: KnowledgeService | None = None) -> FastAPI:
     def evaluation() -> dict[str, Any]:
         """Deterministic evaluation report (C04; always OFFLINE evidence)."""
         return asdict(svc.evaluation())
+
+    def _live_result(view: object, info: object) -> dict[str, Any]:
+        result = asdict(view)  # type: ignore[call-overload]
+        result["live_session"] = asdict(info)  # type: ignore[call-overload]
+        return result
+
+    @app.post("/api/v1/live/validate")
+    def live_validate(body: LiveValidateRequest) -> dict[str, Any]:
+        """Validate a BYOK connection (a minimal paid probe) and authorize it."""
+        grant = svc.live_validate(
+            body.connection.fields(),
+            body.session_handle,
+            consent=body.consent,
+            cost_acknowledged=body.cost_acknowledged,
+        )
+        return {
+            "mode": "LIVE",
+            "session_handle": grant.session_handle,
+            "authorization": grant.authorization,
+            "live_session": asdict(grant.session),
+            "resources": dict(grant.resources),
+        }
+
+    @app.post("/api/v1/live/ask")
+    def live_ask(body: LiveRunRequest) -> dict[str, Any]:
+        """LIVE grounded answer with citations from the user's Azure resources."""
+        return _live_result(*svc.live_ask(
+            body.connection.fields(), body.session_handle, body.authorization, body.question,
+            consent=body.consent, cost_acknowledged=body.cost_acknowledged,
+        ))
+
+    @app.post("/api/v1/live/agent")
+    def live_agent(body: LiveRunRequest) -> dict[str, Any]:
+        """LIVE bounded agent (deterministic planner, Azure retrieval and generation)."""
+        return _live_result(*svc.live_agent(
+            body.connection.fields(), body.session_handle, body.authorization, body.question,
+            consent=body.consent, cost_acknowledged=body.cost_acknowledged,
+        ))
+
+    @app.post("/api/v1/live/orchestrate")
+    def live_orchestrate(body: LiveRunRequest) -> dict[str, Any]:
+        """LIVE retrieval and deterministic verification orchestration."""
+        return _live_result(*svc.live_orchestrate(
+            body.connection.fields(), body.session_handle, body.authorization, body.question,
+            consent=body.consent, cost_acknowledged=body.cost_acknowledged,
+        ))
+
+    @app.post(LIVE_REVOKE_PATH)
+    async def live_revoke(body: LiveRevokeRequest) -> dict[str, bool]:
+        """Revoke the session's LIVE authorization (idempotent; no provider call)."""
+        svc.live_revoke(body.session_handle)
+        return {"revoked": True}
 
     return app
 

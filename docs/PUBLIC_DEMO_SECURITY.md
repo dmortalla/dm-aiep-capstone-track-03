@@ -1,9 +1,25 @@
-# Public demo: security and cost model (D1)
+# Security architecture: public demo (D1) and LIVE BYOK (LIVE-01)
 
-The public demonstration lets anyone on the internet use the Knowledge Intelligence
-System without signing in. This document states what an anonymous visitor can and cannot
-do, where each boundary is enforced, and the risk that remains. The deployment procedure
-is in [DEPLOYMENT.md](DEPLOYMENT.md).
+The planned public demonstration will let anyone on the internet use the Agentic
+Knowledge Intelligence System without signing in. Step 32 recorded an owner-restricted
+deployment of the earlier build. Public activation remains pending. This document covers:
+
+- what an anonymous visitor can and cannot do, and where each boundary is enforced;
+- how the optional LIVE BYOK mode handles user credentials;
+- how answers are kept grounded;
+- the risk that remains.
+
+The deployment procedure is in [DEPLOYMENT.md](DEPLOYMENT.md). Milestone and evidence
+status is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+## Public activation invariant
+
+The anonymous public surface is the **deterministic OFFLINE demonstration only**.
+DEPLOYMENT.md Step 6 refuses to remove the owner-only ingress rule unless the API
+revision runs OFFLINE with `KNOWLEDGE_RAG_PUBLIC_DEMO=true` and
+`KNOWLEDGE_RAG_BYOK_ENABLED` is absent. Accepted actual local LIVE results do not
+authorize public LIVE BYOK. Changing this boundary needs a separate architectural
+decision and human authorization.
 
 ## Assumptions
 
@@ -31,7 +47,7 @@ is in [DEPLOYMENT.md](DEPLOYMENT.md).
 | Threat | Control | Layer |
 |---|---|---|
 | Switch to LIVE mode or reach paid providers | The mode comes only from the server environment. With `KNOWLEDGE_RAG_PUBLIC_DEMO=true`, any mode other than `offline` makes the service not ready, and no Azure pipeline is built. No `AZURE_*` setting or secret exists in the deployment. No request field selects a mode: schemas are strict and extra fields are rejected with 422. | `service.build_service`, API schemas, deployment spec |
-| Supply credentials | No route accepts credentials. Unknown fields are rejected. | API schemas |
+| Supply credentials | Only the LIVE BYOK validate and run routes take provider credentials. Public activation requires `KNOWLEDGE_RAG_BYOK_ENABLED` to be absent. The UI hides LIVE controls and the API denies well-formed LIVE requests with 403 `not_permitted`. Request validation and HTTP limits can reject requests earlier. | API schemas, BYOK flag, DEPLOYMENT.md Step 6 |
 | Upload documents or grow the shared index | `ingest/documents` returns **403** `not_permitted` in the public demo. Sample ingestion accepts only approved names. The UI has no upload control, and Streamlit `maxUploadSize` is 1 MB. | `KnowledgeService.ingest_documents`, Streamlit config |
 | Oversized or malformed requests | POST bodies over 2.5 MB get 413 before parsing, including streamed bodies with no length. Strict pydantic models return 422 with field paths only. Streamlit WebSocket messages are capped at 5 MB. | `_HttpBoundary`, API schemas, Streamlit config |
 | Request floods (CPU and queueing) | The API allows 120 requests per process per 60 seconds and returns **429** with `Retry-After`. Only GET health and readiness probes are exempt. The public UI permits 12 actions per session per 60 seconds, reuses ready status for 10 seconds and caches evaluation results for that session. Domain calls are serialized. There is at most 1 replica. | `RateLimiter`, Streamlit session state, service lock, scale rule |
@@ -72,10 +88,11 @@ hard cap.** Any public traffic, including bots, wakes the replica, and an open S
 tab keeps it awake through its WebSocket.
 
 The example assumes one continuously active replica for a full month. Requests and
-outbound bytes depend on traffic. **Verify rates with the Azure pricing calculator
-for `centralus` before D2.**
+outbound bytes depend on traffic. The charges below come from the rates assumed when D1
+was prepared. They are not a current price quote. **Verify rates with the Azure pricing
+calculator for `centralus` before each deployment.**
 
-| Meter | Monthly quantity (0.75 vCPU, 1.5 GiB, 30.4 days) | Free grant | Approximate charge |
+| Meter | Monthly quantity (0.75 vCPU, 1.5 GiB, 730 hours, about 30.4 days) | Free grant | Approximate charge |
 |---|---|---|---|
 | vCPU-seconds (active) | 1,971,000 | 180,000 | about USD 43 |
 | GiB-seconds (active) | 3,942,000 | 360,000 | about USD 11 |
@@ -84,7 +101,7 @@ for `centralus` before D2.**
 | Log Analytics | none (`--logs-destination none`) | n/a | USD 0 |
 
 The free grants are per subscription and are shared with any other Container Apps usage
-in it. Realistic recruiter use costs a small fraction of the worst case. The USD 10
+in it. Actual cost depends on replica uptime, traffic and remaining free grants. The USD 10
 budget alert (50% and 100% of actual spend, 100% of forecast) is how unusual traffic is
 noticed. Billing data lags by hours, so the alert can arrive after the money is spent.
 
@@ -93,11 +110,170 @@ noticed. Billing data lags by hours, so the alert can arrive after the money is 
 When a budget alert arrives, or anything looks wrong:
 
 1. `az containerapp ingress disable --name ca-taie-m11-t3-demo --resource-group rg-darrellmortalla-4021`
-   stops all public access at once. With no traffic, the replica scales to zero.
+   disables external ingress. Confirm the URL has stopped serving the application.
 2. Verify that the replica scales down. Delete the app if usage must stop
    immediately or the replica persists (DEPLOYMENT.md, Step 8).
 3. Check the cost the next day and again three days later. Tear down if the demo is no
    longer needed.
+
+## LIVE BYOK (LIVE-01)
+
+LIVE Azure AI lets a user run Ask, Agent and Orchestration against **their own** Azure
+AI Search index and Azure OpenAI deployments. It is off unless the API runs with
+`KNOWLEDGE_RAG_BYOK_ENABLED=true` (default `false`; malformed values mean off). With it
+off, the UI shows no LIVE controls and well-formed requests reaching the LIVE service
+are denied with 403 `not_permitted`. The flag is a deployment switch, not user authentication.
+
+**Anonymous public LIVE stays disabled** (see "Public activation invariant"). Any hosted
+enablement is the owner-restricted app only; none has happened yet. Enabling it on an
+anonymous public surface needs a separate decision, because of these risks:
+
+- **Stolen-key laundering.** Anyone could send stolen Azure keys through the app's egress
+  address and hide their own origin.
+- **Credential custody.** Visitors would be trusting a third-party demo with their keys
+  held in server memory.
+- **Compute abuse.** LIVE requests keep the replica busy longer; the process-wide limits
+  below cap, but do not eliminate, that cost to the app owner.
+
+### Credential custody and trust boundaries
+
+| Boundary | What crosses it | Protection |
+|---|---|---|
+| Browser to Streamlit | The human enters keys in masked fields and submits the connection form | Streamlit WebSocket over HTTPS when hosted; `type=password` with `autocomplete=new-password`; no plaintext display |
+| Streamlit session | The connection, keys included, in that session's `st.session_state` only | No `st.cache_*`, query parameters, logs or URLs; Clear and End overwrite the fields in the browser too |
+| UI to API | The connection with each LIVE request, over in-pod loopback HTTP | Strict pydantic models with `SecretStr` keys; validation errors never echo values; no request-body logging |
+| API to Azure | Each key only to its own approved host | Pinned transport (below) |
+
+The API keeps **no** credentials, documents, answers or clients between requests. Each
+operation builds a request-scoped pipeline from the submitted connection and discards it.
+The BYOK path never reads `AZURE_*` environment settings, so the app owner's credentials
+can never be inherited. Python cannot guarantee that memory holding a key is erased, and
+Streamlit keeps a disconnected session for about two minutes
+(`server.disconnectedSessionTTL`) before discarding it. Closing the tab does not instantly
+clear server memory.
+
+### Endpoint and transport controls
+
+- Endpoints must be `https` origins in the approved Azure commercial families
+  (`*.search.windows.net`, `*.openai.azure.com`, `*.cognitiveservices.azure.com`), port 443,
+  lower case, with no IP literals, user-info, paths, queries or fragments. Index, deployment
+  and vector-field names are bounded and path-safe.
+- Each provider transport accepts only its own exact operations: Search `docs/search`;
+  OpenAI `embeddings` and `chat/completions` on the named deployments, with server-fixed
+  API versions. It accepts only its own key. A Search key can never reach the OpenAI host,
+  and `docs/index` (a write) is refused before any network activity.
+- DNS is resolved once, by a bounded resolver (at most 4 pending lookups). If **any**
+  answer is not an ordinary public unicast address, the call is refused. That covers
+  loopback, private, link-local and metadata, carrier-grade NAT, multicast, reserved and
+  unspecified addresses, documentation ranges, every IPv4-mapped or IPv4-embedding IPv6
+  form, and the Azure platform address 168.63.129.16.
+- The connection goes directly to the vetted IP, with TLS certificate and hostname
+  verification for the original hostname, so there is no second resolution and DNS
+  rebinding cannot redirect it. Proxies are ignored, redirects are never followed, and
+  there are no automatic retries.
+- Limits: requests at most 256 KB, responses at most 2 MB, a 10-second connection
+  timeout, a 20-second total deadline per provider call (DNS, connect, TLS, headers and
+  body; a watchdog stops slow-drip responses), and a 60-second deadline per LIVE operation.
+- **Watchdog deadline aborts fail closed.** When the deadline passes, the watchdog sets
+  a per-request abort event and then shuts the socket down. A shutdown can end a
+  close-delimited body read with a clean EOF instead of an error. After watchdog cleanup,
+  any exchange whose abort event is set is rejected as `timeout`, even if it holds
+  well-formed JSON. Network errors raised before the deadline keep their
+  `network_error` classification. This closes the known EOF path, though not every
+  conceivable transport failure. A response that completes at the same instant the
+  watchdog fires is discarded as a timeout.
+- Failures map to fixed, categorized messages such as `live_auth_failed` and
+  `live_timeout`. Provider bodies, keys and tokens never reach responses or logs.
+- **Sanitized diagnostics.** When an Orchestration retrieval tool fails, the run reports
+  only `"<tool>: <category>"`. The tool name is fixed. The category comes from the
+  exception type and an allowlist: a LIVE provider category such as `timeout` or
+  `auth_failed`, then `citation_error`, otherwise `unknown`. Exception messages, which
+  can carry provider or model text, are never read. Diagnostic state is isolated per
+  run (`ContextVar`), so concurrent or reused runs cannot see each other's failures.
+
+### Authorization, revocation and limits
+
+- Validation requires explicit execution consent **and** provider-cost acknowledgement,
+  checked by the API schema and again by the service before any provider call. It runs a
+  minimal paid probe: 1 embedding, 1 search and 1 chat completion.
+- A successful validation returns a session handle and an authorization token, both
+  signed with a random process-local key. The token is bound to:
+  - the server-generated session;
+  - the session's current generation and a random nonce;
+  - its issue and expiry times;
+  - every connection field, keys included, through an unambiguous length-prefixed
+    encoding.
+
+  The token contains no keys, and it is checked in constant time.
+- The server keeps only bounded, credential-free metadata per session: generation,
+  nonce, timestamps and operation times. It holds at most 1,000 sessions. When full it
+  refuses new sessions (fail closed) and never evicts an active one.
+- Clear Credentials, End LIVE Session and leaving LIVE request revocation. Expired
+  grants fail admission. Connection-form edits are drafts until submission. Submitting
+  a replacement invalidates the prior grant even if the new form lacks consent or
+  required fields. An in-progress validation cannot issue a grant after revocation or
+  supersession.
+- `POST /api/v1/live/revoke` takes the signed handle alone and makes no provider call.
+  Its dedicated budget allows 60 attempts per process per 60 seconds and its request
+  body is capped at 512 bytes. It remains available when ordinary or LIVE budgets
+  are exhausted. If revocation cannot be confirmed, the UI clears its local keys,
+  reports the failure, and the old authorization remains subject to server expiry.
+- Revocation prevents subsequent admission. A previously admitted operation can still
+  finish or time out, and a provider can charge for a request it already received.
+- Lifetimes: authorization 30 minutes, idle 15 minutes, session 60 minutes.
+- Budgets: 20 operations per session per rolling hour, enforced by the server and **not**
+  reset by revalidation; 30 operations per rolling minute and 2 concurrent per API process.
+  Validation and failed admitted operations count. A new browser session gets a new
+  session budget; the process-wide limits still apply. These limits are not a monetary
+  cap.
+- LIVE never takes the OFFLINE service lock or uses its own operation budget to limit
+  OFFLINE. Both modes still share process, host and ordinary HTTP capacity. There is
+  no fallback between OFFLINE and LIVE or to owner credentials.
+
+### Grounding, citation integrity and untrusted model output
+
+The model and the retrieved documents are both untrusted.
+
+- The system prompt tells the model to treat sources as data. The application has no
+  injection detector or content filter of its own. Prompt injection remains a risk.
+- Ask and Agent resolve `[n]` markers in substantive answers against the numbered
+  sources. A missing or unknown marker causes a `CitationError` and the substantive
+  answer is withheld. The explicit no-answer result can be uncited.
+- Orchestration adds a deterministic verification role, which checks structure and
+  extracts text but does not test semantic entailment. It releases an answer only when:
+  - each statement matches a complete sentence in the cited chunk after limited
+    normalization of whitespace, initial capitalization and terminal punctuation;
+  - each sentence carries one distinct marker identifying a distinct chunk;
+  - each cited chunk ID, source and chunk index matches the first-search evidence.
+
+  Otherwise the answer is withheld, or the run reports `retrieval_failed`.
+- The Orchestration answer tool gives the model stricter instructions that state the
+  verifier's contract: verbatim sentences, one marker each, no wrappers or trailing
+  text. Ask and Agent keep the shared prompt. Citation parsing and grounding acceptance
+  are unchanged.
+- Markers are renumbered for display without losing chunk identity: a source printed
+  as `[2]` in the prompt can appear as `[1]` in the final answer.
+- Model compliance is not guaranteed. A non-compliant answer is withheld (fail closed).
+  It is never repaired, retried or replaced by a fallback.
+
+### LIVE residual risks
+
+1. Keys live in server memory for the session's lifetime and in API memory for each
+   request. A host compromise or memory dump could expose them, and zeroization is not
+   guaranteed.
+2. A signed handle is a bearer capability held by the Streamlit server-side session.
+   The internal API binds grants to the handle and the exact connection. It has no
+   independent browser or human identity. A caller with a genuine handle can revoke
+   its grant. Protect the internal API and keep grants and handles out of logs.
+3. The app cannot detect whether a supplied Search key is an admin key. It stays
+   read-only either way, but users should supply a query key.
+4. Private-endpoint, sovereign-cloud and keyless (Entra ID) Azure access are unsupported.
+5. Streamlit's frontend may offer a password manager save prompt despite
+   `autocomplete=new-password`.
+6. Real Azure verification of the BYOK path is limited to the local runtime. Validate,
+   Ask, Agent and Orchestration passed against one index and one pair of deployments,
+   with human-only credential entry, clearing and explicit revocation.
+   Hosted BYOK has never been enabled. Token usage and billed cost were not measured.
 
 ## Verification
 
@@ -107,6 +283,15 @@ secret disclosure, the route inventory, UI labelling, the hardened Streamlit and
 Dockerfile settings, and the deployment spec's shape. The accepted C06 tests
 (`tests/test_api.py`, `tests/test_service.py`, `tests/test_streamlit_app.py`,
 `tests/test_deployment.py`) continue to cover body limits, error sanitization and plain
-text rendering.
+text rendering. `tests/test_byok.py` and the LIVE tests in `tests/test_streamlit_app.py`
+cover the BYOK controls above against a socket-level Azure simulator. This includes the
+watchdog EOF and deadline-abort regressions and citation renumbering with chunk identity.
+They are simulated integration evidence, not real Azure execution. On the accepted
+candidate: Ruff PASS, focused 286 passed, full 730 passed.
 
-Deployed: DEPLOYMENT.md, Step 5 (restricted) and Step 6 (public).
+Actual local Azure LIVE (human-entered credentials): Validate, Ask, Agent and
+Orchestration accepted, 4 of 4. Details are in PROJECT_STATUS.md.
+
+Hosted: Step 32 verified the earlier D1 build under owner-restricted ingress.
+Enhanced hosted validation follows DEPLOYMENT.md Step 5. Anonymous activation under
+Step 6 remains pending and requires the BYOK flag to be absent.

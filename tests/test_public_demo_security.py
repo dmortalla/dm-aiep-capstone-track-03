@@ -193,10 +193,37 @@ def test_public_route_inventory_is_exact() -> None:
         ("POST", "/api/v1/agent"),
         ("POST", "/api/v1/orchestrate"),
         ("GET", "/api/v1/evaluation"),
+        # LIVE-01: BYOK routes exist in every build but return 403 not_permitted
+        # unless KNOWLEDGE_RAG_BYOK_ENABLED=true (see test_byok_routes_fail_closed_in_public_demo).
+        ("POST", "/api/v1/live/validate"),
+        ("POST", "/api/v1/live/ask"),
+        ("POST", "/api/v1/live/agent"),
+        ("POST", "/api/v1/live/orchestrate"),
+        ("POST", "/api/v1/live/revoke"),
     }
     c = TestClient(app)
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert c.get(path).status_code == 404
+
+
+def test_byok_routes_fail_closed_in_public_demo() -> None:
+    # The deployed public demo leaves BYOK disabled: no LIVE route can run.
+    c = _public_client()
+    assert c.get("/api/v1/status").json()["byok_enabled"] is False
+    connection = {
+        "search_endpoint": "https://x.search.windows.net", "search_index": "i",
+        "search_query_key": CANARY * 2, "openai_endpoint": "https://x.openai.azure.com",
+        "openai_api_key": CANARY * 2, "embedding_deployment": "e", "chat_deployment": "c",
+    }
+    base = {"connection": connection, "consent": True, "cost_acknowledged": True}
+    run = {**base, "session_handle": "h", "authorization": "a", "question": REFUND_Q}
+    for route, body in [
+        ("validate", base), ("ask", run), ("agent", run), ("orchestrate", run),
+        ("revoke", {"session_handle": "h"}),
+    ]:
+        response = c.post(f"/api/v1/live/{route}", json=body)
+        assert response.status_code == 403 and response.json()["error"]["code"] == "not_permitted"
+        assert CANARY not in response.text
 
 
 def test_no_secret_reaches_any_public_response() -> None:

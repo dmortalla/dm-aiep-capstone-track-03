@@ -1,4 +1,5 @@
-# Streamlit settings for the C06 UI, hardened for the D1 public demonstration.
+# Streamlit settings for the C06 UI, hardened for the D1 public demonstration,
+# with the UI-01 presentation theme below.
 # Verified against `streamlit config show` for Streamlit 1.67.0.
 
 [browser]
@@ -27,3 +28,57 @@ runOnSave = false
 showErrorDetails = "none"
 # Hide developer options (including the "Deploy" button) from anonymous viewers.
 toolbarMode = "viewer"
+
+# UI-01 enterprise theme. A single locked dark theme set only through supported
+# options: no custom CSS, HTML, JavaScript or external font requests. Inter is used
+# when installed locally; otherwise the platform's native sans-serif applies.
+[theme]
+base = "dark"
+font = "Inter, sans-serif"
+headingFont = "Inter, sans-serif"
+baseFontSize = 15
+baseFontWeight = 400
+headingFontSizes = ["34px", "25px", "20px", "17px", "15px", "14px"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+metricValueFontSize = "1.75rem"
+metricValueFontWeight = 600
+baseRadius = "0.5rem"
+buttonRadius = "0.5rem"
+paddingTop = "2rem"
+paddingBottom = "3rem"
+
+# Surfaces and text.
+backgroundColor = "#101827"
+secondaryBackgroundColor = "#1E293B"
+textColor = "#F1F5F9"
+borderColor = "#334155"
+codeBackgroundColor = "#17304A"
+codeTextColor = "#CBD5E1"
+
+# Accents. Streamlit draws selected segments, pills and focus rings in
+# primaryColor text on a faint tint, so the active accent is used there: about
+# 6.8:1 on the page background (the darker primary accent measured only 2.5:1).
+# The primary accent marks table headers below.
+primaryColor = "#60A5FA"
+linkColor = "#60A5FA"
+linkUnderline = false
+blueColor = "#60A5FA"
+blueBackgroundColor = "#17304A"
+blueTextColor = "#BFDBFE"
+
+# Semantic states: success green, muted amber warnings, distinct error red.
+greenColor = "#6EE7B7"
+greenTextColor = "#6EE7B7"
+yellowColor = "#D9A441"
+yellowTextColor = "#F2C97D"
+orangeColor = "#D9A441"
+orangeTextColor = "#F2C97D"
+redColor = "#F87171"
+redTextColor = "#FCA5A5"
+grayColor = "#94A3B8"
+grayTextColor = "#CBD5E1"
+
+# Tables.
+dataframeHeaderBackgroundColor = "#245C9C"
+dataframeHeaderTextColor = "#F1F5F9"
+dataframeBorderColor = "#334155"

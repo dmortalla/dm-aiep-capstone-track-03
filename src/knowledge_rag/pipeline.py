@@ -223,7 +223,9 @@ class RagPipeline:
         hits = sorted(hits, key=lambda h: -h.score)[:k]
         return [h for h in hits if h.score >= self.config.min_score]
 
-    def answer(self, question: str, top_k: int | None = None) -> Answer:
+    def answer(
+        self, question: str, top_k: int | None = None, *, system_prompt: str = SYSTEM_PROMPT
+    ) -> Answer:
         """Answer a question from indexed documents with citations.
 
         If no sufficiently relevant context is found the chat provider is not
@@ -232,6 +234,8 @@ class RagPipeline:
         Args:
             question: Natural-language question.
             top_k: Number of hits to request; defaults to ``config.top_k``.
+            system_prompt: System prompt for the single chat call; defaults to
+                :data:`SYSTEM_PROMPT`. Citation parsing is the same for every prompt.
 
         Returns:
             The answer and its resolved citations.
@@ -246,7 +250,7 @@ class RagPipeline:
         if not hits:
             return Answer(question=question, text=NO_ANSWER_TEXT, citations=(), grounded=False)
         prompt = build_user_prompt(question, hits)
-        raw = _guarded("Chat completion", lambda: self.chat.complete(SYSTEM_PROMPT, prompt))
+        raw = _guarded("Chat completion", lambda: self.chat.complete(system_prompt, prompt))
         if not isinstance(raw, str) or not raw.strip():
             raise ProviderError("Chat completion returned no text")
         text = raw.strip()

@@ -1,17 +1,78 @@
-# Knowledge RAG — Track 3 Capstone (Chunk C01)
+# Agentic Knowledge Intelligence System
 
-## Purpose
+**AI Search Using Retrieval Augmented Generation on Microsoft Azure**
 
-This is the foundation of the Track 3 "AI Knowledge Intelligence System" capstone: a small,
-testable retrieval-augmented generation (RAG) pipeline. It is designed to run on
-Azure AI Search and Azure OpenAI, and it ships with deterministic local doubles so it can
-be tested without cloud credentials.
+Developed from Techademy AI Engineering program requirements (Module 11, Track 3
+capstone). Independent implementation, engineering enhancements, and deployment.
 
-C01 covers ingestion, chunking, provider interfaces, bounded retrieval, and cited answers.
-Agents, multi-agent orchestration, evaluation, observability, MCP, deployment, and
-governance come in later chunks.
+## The problem
+
+Enterprise knowledge sits in policies, handbooks and guides. People need answers they
+can trust, with a citation they can check. A language model alone can paraphrase,
+invent or cite the wrong document. This system retrieves evidence from Azure AI Search and
+uses Azure OpenAI to generate cited answers in LIVE mode. Ask and Agent resolve
+citation markers to retrieved chunks. Orchestration also checks proposed sentences
+and citation provenance against retrieved evidence and withholds answers that fail.
+
+## What it does
+
+| Capability | Summary |
+|---|---|
+| Cited RAG answers (C01) | Ingestion and chunking, vector retrieval with bounded `top_k` and a context budget, and numbered `[n]` citations resolved to source chunks. |
+| Tool-using agent (C02) | A bounded agent harness with a tool allowlist, step limits, and sanitized results. |
+| Orchestration (C03) | A retrieval role followed by a deterministic verification role. The verifier releases a substantive answer only if each sentence matches its cited evidence and all citation provenance checks pass. |
+| Evaluation (C04) | A deterministic offline suite: 10 cases, 8 passing and 2 documented known limitations. |
+| MCP server (C05) | A read-only stdio MCP server over the demo corpus. It is not started in the container. |
+| Integrated application (C06) | FastAPI backend, a Streamlit reviewer UI, a hardened container, and an Azure Container Apps runbook. |
+| LIVE BYOK (C06 LIVE-01) | Optional bring-your-own-key execution against the user's own Azure AI Search and Azure OpenAI resources. It is request-scoped and read-only, and it is off by default. |
+
+Business logic is in the `knowledge_rag` package: the pipeline, agent, orchestration
+and evaluation modules, under the service layer (`knowledge_rag.service`). The
+Streamlit UI (`streamlit_app.py`) is a presentation layer. It reaches that logic only
+through the FastAPI backend (`knowledge_rag.api`) over HTTP, and it makes no grounding,
+citation or authorization decisions of its own.
+
+## Evidence and release status
+
+The results below come from different kinds of evidence. Keep them separate.
+
+| Evidence class | What it shows | Status |
+|---|---|---|
+| A. Deterministic OFFLINE | The reproducible OFFLINE demo uses local deterministic providers and sample documents. | Verified |
+| B. Controlled synthetic provider | A socket-level Azure simulator exercising the LIVE BYOK transport and controls. | Verified, but this is not real Azure evidence |
+| C. Actual local Azure LIVE | Real Azure AI Search and Azure OpenAI calls through the local app, with credentials entered by the human only. | **4 of 4 accepted**: Validate, Ask, Agent, Orchestration |
+| D. Existing hosted deployment | An owner-restricted Azure Container Apps deployment of an **earlier** OFFLINE build (D1 image, commit `6c771b3`). | Deployed; not public |
+| E. Enhanced hosted release | Publishing and deploying this enhanced candidate (UI-01 and LIVE-01), then hosted acceptance. | **Pending** |
+
+Accepted actual LIVE Orchestration result (local run, refund-policy question):
+
+> Customers may request a full refund within 30 days of purchase. [1]
+>
+> [1] `refund_policy.md`, chunk index 0. Outcome `verified_answer`, grounding
+> `supported`, 1 verified citation, 100 percent lexical overlap.
+
+The successful Validate and Orchestration sequence made 8 provider requests,
+counted from the code paths that ran: 3 embedding, 3 search and 2 chat. The combined
+chat output ceiling was 516 tokens. Estimated incremental cost was USD 0.00048 under
+historical assumptions. Actual token usage and billed cost remain unverified. The
+session ended in OFFLINE after credentials were cleared and server-side revocation
+was explicitly acknowledged.
+
+What this does **not** claim:
+
+- The enhanced candidate is not yet deployed, and anonymous public access is not active.
+- Public LIVE BYOK is not authorized. The intended anonymous experience is the OFFLINE
+  demonstration.
+- The model is untrusted, and its output is not guaranteed to meet the grounding
+  contract. When it does not, the answer is withheld (fail closed).
+- Production readiness, including governance (C07), is not complete.
+
+Milestone history and the remaining release steps are in
+[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 ## Architecture
+
+The C01 core pipeline:
 
 ```
  .txt/.md files
@@ -49,7 +110,8 @@ transport errors from displayed tracebacks.
 
 ## Local setup
 
-Requires Python 3.12. There are no runtime dependencies; dev tools are pinned.
+Requires Python 3.12. The core package has no third-party runtime dependencies. The
+integrated app uses the pinned dependencies listed below.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -85,7 +147,8 @@ The FastAPI backend (`knowledge_rag.api`) runs over the service layer
 (`knowledge_rag.service`). The Streamlit reviewer UI (`streamlit_app.py`) calls that
 backend over HTTP. The execution mode is explicit: `KNOWLEDGE_RAG_MODE=offline` (the
 default; no credentials) or `live` (validated `AZURE_*` settings). The mode never falls
-back. Install the app dependencies with `pip install -r requirements-app.txt`.
+back. Install the app dependencies with
+`.\.venv\Scripts\python.exe -m pip install -r requirements-app.txt`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn knowledge_rag.api:app --host 127.0.0.1 --port 8000
@@ -95,19 +158,101 @@ back. Install the app dependencies with `pip install -r requirements-app.txt`.
 .\.venv\Scripts\streamlit.exe run streamlit_app.py
 ```
 
-Both commands need `src` on `PYTHONPATH`. For Docker and Azure Container Apps (not yet
-deployed), see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). For the verified state of each
-milestone, see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+Run both commands from the repository root after the editable install above. For Docker and Azure Container Apps, see
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Step 32 recorded an earlier OFFLINE build deployed with owner-only access. Enhanced deployment remains pending. For the verified state of
+each milestone, see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+
+### Streamlit reviewer UI (UI-01)
+
+The UI has five sections: Knowledge, Ask, Agent, Orchestration and Evaluation. It
+shows the project title, subtitle and attribution. Every result carries an evidence
+badge (OFFLINE or LIVE) and renders model and source text as plain text, never as
+Markdown or HTML. The citation table lists the marker, source and chunk index for each
+verified citation. In the LIVE panel, a "How to connect" note comes before the first
+field. Pressing Enter in a connection field leaves the form unsubmitted. Activate
+**Validate Connection** by clicking it or pressing Enter or Space when it has focus.
+
+### Reproducing the OFFLINE results
+
+Before starting the API process, set `$env:KNOWLEDGE_RAG_MODE = 'offline'` and
+`$env:KNOWLEDGE_RAG_PUBLIC_DEMO = 'true'` in that PowerShell terminal. Leave
+`KNOWLEDGE_RAG_BYOK_ENABLED` unset. Start the UI in a separate terminal and open
+<http://127.0.0.1:8501>. A reviewer should see:
+
+- 3 preloaded sample chunks;
+- **Ask**: the 30-day refund answer citing `refund_policy.md`;
+- **Agent**: `final_answer` with 1 tool call;
+- **Orchestration**: `verified_answer`;
+- **Evaluation**: 10 cases, 8 passed and 2 known limitations, labelled OFFLINE.
+
+These workflow results use deterministic local providers. The cited refund answer is
+extractive.
 
 ### Public recruiter demo (D1)
 
-`KNOWLEDGE_RAG_PUBLIC_DEMO=true` (the container image default) turns the app into an
-anonymous public demonstration. The server enforces OFFLINE mode, refuses caller-supplied
+`KNOWLEDGE_RAG_PUBLIC_DEMO=true` (the container image default) enables the sample-only
+application policy. Anonymous access requires a separately authorized ingress change
+with `KNOWLEDGE_RAG_BYOK_ENABLED` absent. The server enforces OFFLINE mode, refuses caller-supplied
 documents, preloads the approved samples, and applies a request-rate budget. The UI says
 that answers are deterministic, not live Azure AI output. The image is published only to
 a **private** GHCR package and deployed by digest to Azure Container Apps. See
 [docs/PUBLIC_DEMO_SECURITY.md](docs/PUBLIC_DEMO_SECURITY.md) for the security and cost
 model and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the D2 procedure.
+
+### Dual-mode operation: OFFLINE Demo and LIVE Azure AI (LIVE-01)
+
+The UI offers two execution modes. **OFFLINE Demo** is the default: anonymous,
+deterministic, approved samples only, and no paid calls. **LIVE Azure AI** (bring your own
+keys) appears only when the backend runs with `KNOWLEDGE_RAG_BYOK_ENABLED=true`. That flag
+defaults to `false`, and any malformed value leaves it off. It is a deployment switch, not
+user authentication. Any hosted enablement is owner-restricted only. Anonymous public
+LIVE is **not** available, and the public-activation runbook removes the flag first.
+
+In LIVE mode you supply your own connection. Every LIVE request builds a fresh read-only
+pipeline from it, and the app never uses its owner's `AZURE_*` settings.
+
+| Field | Notes |
+|---|---|
+| Azure AI Search endpoint | `https://<service>.search.windows.net` |
+| Search index name | An **existing** index in the C01 schema: `id`, `content`, `source`, `chunk_index` and a vector field |
+| Search query key | A **query key** is enough and recommended. The app only runs `docs/search` and never writes, creates or deletes. If you supply an admin key, the app cannot detect it, but it stays read-only regardless. |
+| Azure OpenAI endpoint | `https://<resource>.openai.azure.com` or `https://<resource>.cognitiveservices.azure.com` |
+| Azure OpenAI key | Sent only to the OpenAI host |
+| Embedding and chat deployments | The embedding dimensions must match the index's vector field |
+| Vector field (optional) | Default `content_vector` |
+
+Supported endpoint families are Azure commercial only: `*.search.windows.net`,
+`*.openai.azure.com` and `*.cognitiveservices.azure.com`, on port 443. Your resources must
+allow public network access. API versions, `top_k=3`, chat `max_tokens=500` and
+temperature 0 are fixed by the server.
+
+**Provider charges are billed to your Azure subscription**, including the validation
+probe (1 embedding, 1 search, 1 chat completion). Actual cost depends on your resources'
+pricing and configuration; Azure AI Search is usually billed by service tier rather than
+per query. Per LIVE operation the app makes at most:
+
+| Operation | Embeddings | Searches | Chat completions |
+|---|---|---|---|
+| Validate | 1 | 1 | 1 |
+| Ask | 1 | 1 | at most 1 |
+| Agent (deterministic planner) | 1 | 1 | at most 1 |
+| Orchestration | at most 2 | at most 2 | at most 1 |
+
+The validation probe's chat completion is capped at 16 tokens. Every other chat call
+is capped at 500.
+
+Evaluation always runs the OFFLINE suite. The Orchestration verifier can withhold
+paraphrased LIVE answers. Orchestration gives the model stricter answer
+rules that match the verifier: verbatim source sentences, one marker each, and no extra
+text. Ask and Agent keep the shared prompt. The parser and verifier do not relax for
+LIVE. There is no fallback between modes. Authorization, revocation, limits and residual
+risks are described in [docs/PUBLIC_DEMO_SECURITY.md](docs/PUBLIC_DEMO_SECURITY.md).
+
+**Verification status:** LIVE-01 has deterministic tests against a socket-level Azure
+simulator and controlled browser runs (evidence class B). Actual local Azure LIVE
+acceptance is **4 of 4** (class C). Validate, Ask and Agent passed first. Orchestration
+passed after two earlier withheld results and the generation-contract correction.
+The exact citation-parser rejection in Step 45A remains undetermined. Hosted LIVE BYOK has never been enabled.
 
 ## Azure configuration requirements
 
@@ -327,29 +472,35 @@ if ($LASTEXITCODE -ne 0) {
 
 ## Verified limitations
 
-What has been verified: the offline test suite, Ruff, and compileall (see
-`EVIDENCE/m11-t3-c01-step4B-builder.txt`). Everything below is either untested or known to
-be missing.
+What has been verified: the offline test suite, Ruff, and compilation (recorded in the
+project's acceptance evidence; summary in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)).
+Everything below is either untested or known to be missing.
 
-- **Azure has not been tested live.** The request and response shapes follow the
-  documented REST APIs and are checked against fakes only. Nothing was called or provisioned
-  on Azure.
+- **Live Azure coverage is bounded.** The C01 adapters passed one authorized live smoke
+  test (C01 Steps 15 to 15.3). The LIVE-01 BYOK path passed actual local Azure
+  Validate, Ask, Agent and Orchestration on one index and one pair of deployments
+  (`text-embedding-3-small`, `gpt-4.1-nano`). Other provider scenarios are
+  checked against fakes or the socket-level simulator. Hosted LIVE has never been run.
+  Token usage and billed cost were not measured.
 - **`min_score` is backend-specific.** The default of `0.1` is tuned for the local cosine
   double. Azure AI Search scores use a different scale and need calibrating.
 - **Authentication uses API keys only.** There is no Microsoft Entra ID / managed identity,
   no key rotation, and no secret store integration yet.
 - **Prompt-injection defense is limited to instructions.** The system prompt tells the model
   to treat sources as data. Nothing filters content or detects injection.
-- **Citations are structural only.** `[n]` markers are checked against the retrieved
-  sources. Whether the cited text actually supports the claim is not checked; that belongs
-  to the evaluation chunk.
+- **Citation checks differ by workflow.** In Ask and Agent, `[n]` markers are checked
+  structurally against the retrieved sources; whether the cited text supports the claim
+  is not checked. Orchestration adds a deterministic extractive check: verbatim cited
+  sentences, chunk identity and provenance. This is not semantic entailment, and it can
+  withhold correct paraphrases.
 - **Retrieval is vector-only.** There is no hybrid (BM25) search, semantic ranker,
   reranking, or metadata filtering.
-- **No retries, backoff, rate-limit handling, or async I/O.** Transport errors fail fast as
-  `ProviderError`.
+- **No retries, backoff, or async I/O.** Transport errors fail fast as `ProviderError`. The
+  API and LIVE BYOK paths add request and operation limits (429), not retries.
 - **Only `.txt` and `.md` files are ingested**, up to 5 MB each. Directory scans skip
   symbolic links and junctions. The context budget counts chunk text in characters.
 - **Upsert is idempotent for unchanged chunks.** Source identifiers must be unique within
   an index. Ingesting edited or removed files can leave old chunks in the index.
-- **No logging, tracing, or metrics yet.**
+- **No logging, tracing, or metrics yet.** LIVE failures report only fixed, sanitized
+  categories.
 - **The local doubles are for testing only.** They say nothing about model quality.

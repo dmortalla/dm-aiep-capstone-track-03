@@ -246,11 +246,15 @@ class Planner(Protocol):
         """
 
 
-def build_rag_tools(pipeline: RagPipeline) -> dict[str, ToolSpec]:
+def build_rag_tools(
+    pipeline: RagPipeline, *, answer_system_prompt: str | None = None
+) -> dict[str, ToolSpec]:
     """Expose the RAG pipeline as agent tools.
 
     Args:
         pipeline: The pipeline to wrap.
+        answer_system_prompt: Internal. A system prompt for the answer tool's
+            chat call; ``None`` keeps the pipeline's default prompt.
 
     Returns:
         Tool specs keyed by name: ``search_knowledge_base`` (retrieve chunks)
@@ -276,7 +280,10 @@ def build_rag_tools(pipeline: RagPipeline) -> dict[str, ToolSpec]:
         )
 
     def answer(arguments: Mapping[str, Any]) -> ToolResult:
-        result = pipeline.answer(arguments["question"])
+        if answer_system_prompt is None:
+            result = pipeline.answer(arguments["question"])
+        else:
+            result = pipeline.answer(arguments["question"], system_prompt=answer_system_prompt)
         return ToolResult(
             data={
                 "grounded": result.grounded,

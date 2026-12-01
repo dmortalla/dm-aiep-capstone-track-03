@@ -23,8 +23,9 @@ caller supplies a pipeline or planner backed by one.
 """
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
@@ -39,17 +40,32 @@ from knowledge_rag.agent import (
     Planner,
     StopReason,
     ToolAgent,
+    ToolResult,
+    ToolSpec,
     build_rag_tools,
 )
-from knowledge_rag.errors import InvalidInputError, RagError
+from knowledge_rag.errors import CitationError, InvalidInputError, RagError
 from knowledge_rag.models import Answer, Citation
-from knowledge_rag.pipeline import _MARKER_RE, NO_ANSWER_TEXT, RagPipeline
+from knowledge_rag.pipeline import _MARKER_RE, NO_ANSWER_TEXT, SYSTEM_PROMPT, RagPipeline
 from knowledge_rag.providers import _is_finite_number
 
 RETRIEVAL_ROLE = "retrieval"
 VERIFICATION_ROLE = "verification"
 VERIFICATION_METHOD = "deterministic structural and extractive checks (not semantic entailment)"
 RETRIEVAL_TOOLS = frozenset({SEARCH_TOOL, ANSWER_TOOL})
+# The verification role accepts only verbatim, singly cited source sentences, so the
+# retrieval role's answer tool states that contract to the model. Ask and Agent keep
+# the shared SYSTEM_PROMPT.
+ORCHESTRATION_ANSWER_RULES = (
+    "For a supported answer, output only complete sentences ending in a period and "
+    "copied verbatim from the numbered sources. After each sentence, add exactly one "
+    "marker [n] using the number printed for that source in this prompt. Use each "
+    "source number at most once. Include only sentences needed to answer the question. "
+    "Do not use the opening sentence of a source block whose chunk index is above zero. "
+    "Do not add quotation wrappers, titles, explanation, or text after the last marker. "
+    "If those rules cannot be met, use the exact no-answer reply above."
+)
+ORCHESTRATION_SYSTEM_PROMPT = f"{SYSTEM_PROMPT}\n{ORCHESTRATION_ANSWER_RULES}"
 _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 _WORD_RE = re.compile(r"[a-z0-9]+(?:\.\d+)?")
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
@@ -214,6 +230,9 @@ class OrchestrationRun:
         evidence: Chunks retrieved by ``search_knowledge_base``.
         verification: The verifier's report, or ``None`` if verification was skipped.
         error: Actionable failure description, if any.
+        retrieval_failure: For a ``tool_error`` stop only, ``"<tool>: <category>"``
+            built from fixed tool names and trusted failure classifications;
+            otherwise empty.
     """
 
     question: str = field(repr=False)
@@ -224,6 +243,46 @@ class OrchestrationRun:
     evidence: tuple[EvidenceChunk, ...]
     verification: VerificationReport | None
     error: str = ""
+    retrieval_failure: str = ""
+
+
+UNKNOWN_FAILURE = "unknown"
+CITATION_FAILURE = "citation_error"
+
+
+def classify_tool_failure(error: RagError) -> str:
+    """Classify a retrieval-tool failure from trusted structure only.
+
+    The exception's message is never read: messages can carry provider or
+    model-derived text. Only the exception type is used.
+
+    Args:
+        error: The exception raised by a retrieval tool handler.
+
+    Returns:
+        ``citation_error`` or ``unknown`` when no trusted category exists.
+    """
+    if isinstance(error, CitationError):
+        return CITATION_FAILURE
+    return UNKNOWN_FAILURE
+
+
+def _record_failure(
+    name: str,
+    spec: ToolSpec,
+    failure: ContextVar[tuple[str, str] | None],
+    classify: Callable[[RagError], str],
+) -> ToolSpec:
+    handler = spec.handler
+
+    def recorded(arguments: Mapping[str, Any]) -> ToolResult:
+        try:
+            return handler(arguments)
+        except RagError as error:
+            failure.set((name, classify(error)))
+            raise
+
+    return replace(spec, handler=recorded)
 
 
 def _content_words(text: str) -> list[str]:
@@ -483,6 +542,7 @@ class Orchestrator:
         verifier: Verification role; defaults to :class:`CitationVerifier`.
         max_observation_chars: Planner-visible observation cap for the
             retrieval role.
+        failure_classifier: Internal classifier returning fixed diagnostic labels.
 
     Raises:
         InvalidInputError: If the harness policy is invalid.
@@ -494,10 +554,20 @@ class Orchestrator:
         retrieval_planner: Planner | None = None,
         verifier: CitationVerifier | None = None,
         max_observation_chars: int = 4000,
+        *,
+        failure_classifier: Callable[[RagError], str] = classify_tool_failure,
     ) -> None:
+        self._failure: ContextVar[tuple[str, str] | None] = ContextVar(
+            "retrieval_failure", default=None,
+        )
         self.retrieval_agent = ToolAgent(
             retrieval_planner if retrieval_planner is not None else RetrievalPlanner(),
-            build_rag_tools(pipeline),
+            {
+                name: _record_failure(name, spec, self._failure, failure_classifier)
+                for name, spec in build_rag_tools(
+                    pipeline, answer_system_prompt=ORCHESTRATION_SYSTEM_PROMPT
+                ).items()
+            },
             retrieval_policy(max_observation_chars),
         )
         self.verifier = verifier if verifier is not None else CitationVerifier()
@@ -514,7 +584,12 @@ class Orchestrator:
         Raises:
             InvalidInputError: If the question is invalid.
         """
-        retrieval = self.retrieval_agent.run(question)
+        token = self._failure.set(None)
+        try:
+            retrieval = self.retrieval_agent.run(question)
+            failure = self._failure.get()
+        finally:
+            self._failure.reset(token)
         actions = tuple(
             step.action.tool if step.action.tool in RETRIEVAL_TOOLS else "unapproved_tool"
             for step in retrieval.steps
@@ -528,6 +603,12 @@ class Orchestrator:
             report = VerificationReport(VerificationOutcome.MALFORMED_EVIDENCE, False, str(error))
 
         if not retrieval.completed:
+            diagnostic = ""
+            if retrieval.stop_reason is StopReason.TOOL_ERROR:
+                tool, category = failure if failure is not None else (
+                    actions[-1] if actions else UNKNOWN_FAILURE, UNKNOWN_FAILURE
+                )
+                diagnostic = f"{tool}: {category}"
             roles = (
                 RoleRecord(
                     RETRIEVAL_ROLE,
@@ -546,6 +627,7 @@ class Orchestrator:
                 evidence=evidence,
                 verification=None,
                 error=f"retrieval stopped: {retrieval.stop_reason.value}",
+                retrieval_failure=diagnostic,
             )
 
         if report is None:

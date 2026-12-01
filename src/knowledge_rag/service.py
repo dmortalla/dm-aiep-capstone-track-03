@@ -36,6 +36,14 @@ by hiding UI controls:
 The flag must be exactly ``true`` or ``false`` (default ``false``). Any other
 value is treated as a misconfigured public deployment: not ready, with the
 public restrictions applied.
+
+LIVE BYOK (LIVE-01): ``KNOWLEDGE_RAG_BYOK_ENABLED=true`` enables request-scoped
+LIVE execution with the user's own Azure connection (see
+:mod:`knowledge_rag.byok`). It defaults to ``false``, and any other value
+leaves it disabled. BYOK is independent of the environment-configured LIVE
+mode above. It never reads ``AZURE_*`` settings, never takes the OFFLINE
+service lock, and never falls back to OFFLINE results or owner credentials.
+The flag is a deployment switch, not user authentication.
 """
 
 import os
@@ -47,6 +55,15 @@ from typing import Any
 
 from knowledge_rag.agent import AgentRun, build_rag_agent
 from knowledge_rag.azure import build_azure_pipeline
+from knowledge_rag.byok import (
+    _PROVIDER_MESSAGES,
+    LiveConnection,
+    LiveConsentError,
+    LiveGateway,
+    LiveGrant,
+    LiveProviderError,
+    LiveSessionInfo,
+)
 from knowledge_rag.config import REQUIRED_ENV_VARS, AzureSettings
 from knowledge_rag.errors import InvalidInputError, RagError
 from knowledge_rag.evaluation import EvaluationRunner, default_suite, format_report
@@ -56,11 +73,13 @@ from knowledge_rag.local import (
     InMemorySearchIndex,
 )
 from knowledge_rag.models import Answer, Document
-from knowledge_rag.orchestration import OrchestrationRun, Orchestrator
+from knowledge_rag.orchestration import OrchestrationRun, Orchestrator, classify_tool_failure
 from knowledge_rag.pipeline import NO_ANSWER_TEXT, PipelineConfig, RagPipeline
 
 MODE_ENV_VAR = "KNOWLEDGE_RAG_MODE"
 PUBLIC_DEMO_ENV_VAR = "KNOWLEDGE_RAG_PUBLIC_DEMO"
+BYOK_ENV_VAR = "KNOWLEDGE_RAG_BYOK_ENABLED"
+LIVE_LABEL = "LIVE"
 MAX_DOCUMENTS_PER_INGEST = 10
 MAX_DOCUMENT_CHARS = 20_000
 MAX_SOURCE_CHARS = 100
@@ -99,6 +118,14 @@ class OperationNotPermittedError(RagError):
     """Raised when an operation is disabled by the deployment, such as the public demo."""
 
 
+def _classify_live_tool_failure(error: RagError) -> str:
+    if isinstance(error, LiveProviderError):
+        category = error.category
+        if type(category) is str and category in _PROVIDER_MESSAGES:
+            return category
+    return classify_tool_failure(error)
+
+
 @dataclass(frozen=True, slots=True)
 class ServiceStatus:
     """Readiness and mode information.
@@ -114,6 +141,7 @@ class ServiceStatus:
         samples: Names of the approved sample documents.
         missing_settings: Names of absent live settings (never their values).
         public_demo: Whether the public-demonstration restrictions apply.
+        byok_enabled: Whether LIVE BYOK execution is available.
     """
 
     mode: ExecutionMode
@@ -124,6 +152,7 @@ class ServiceStatus:
     samples: tuple[str, ...]
     missing_settings: tuple[str, ...] = ()
     public_demo: bool = False
+    byok_enabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +222,7 @@ class OrchestrationView:
     evidence_sources: tuple[str, ...]
     answer: AnswerView | None
     error: str
+    retrieval_failure: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,6 +278,7 @@ class KnowledgeService:
     not_ready_detail: str = ""
     missing_settings: tuple[str, ...] = ()
     public_demo: bool = False
+    live: LiveGateway | None = field(default=None, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _evaluation: EvaluationView | None = field(default=None, repr=False)
 
@@ -277,6 +308,7 @@ class KnowledgeService:
             samples=tuple(SAMPLE_DOCUMENTS),
             missing_settings=self.missing_settings,
             public_demo=self.public_demo,
+            byok_enabled=self.live is not None,
         )
 
     def _require_pipeline(self) -> RagPipeline:
@@ -365,9 +397,9 @@ class KnowledgeService:
 
     # -- question answering, agent, orchestration --------------------------------
 
-    def _answer_view(self, answer: Answer) -> AnswerView:
+    def _answer_view(self, answer: Answer, label: str | None = None) -> AnswerView:
         return AnswerView(
-            mode=self.evidence_label,
+            mode=label or self.evidence_label,
             question=answer.question,
             text=answer.text,
             grounded=answer.grounded,
@@ -413,8 +445,11 @@ class KnowledgeService:
         pipeline = self._require_pipeline()
         with self._lock:
             run: AgentRun = build_rag_agent(pipeline).run(question)
+        return self._agent_view(run, self.evidence_label)
+
+    def _agent_view(self, run: AgentRun, label: str) -> AgentView:
         return AgentView(
-            mode=self.evidence_label,
+            mode=label,
             completed=run.completed,
             stop_reason=run.stop_reason.value,
             tool_calls=run.tool_calls,
@@ -427,7 +462,7 @@ class KnowledgeService:
                 )
                 for s in run.steps
             ),
-            answer=self._answer_view(run.answer) if run.answer is not None else None,
+            answer=self._answer_view(run.answer, label) if run.answer is not None else None,
             error="The agent stopped before producing an answer." if run.error else "",
         )
 
@@ -447,9 +482,12 @@ class KnowledgeService:
         pipeline = self._require_pipeline()
         with self._lock:
             run: OrchestrationRun = Orchestrator(pipeline).run(question)
+        return self._orchestration_view(run, self.evidence_label)
+
+    def _orchestration_view(self, run: OrchestrationRun, label: str) -> OrchestrationView:
         report = run.verification
         return OrchestrationView(
-            mode=self.evidence_label,
+            mode=label,
             outcome=run.outcome.value,
             retrieval_stop_reason=run.retrieval_stop_reason.value,
             roles=tuple(
@@ -458,9 +496,112 @@ class KnowledgeService:
             verification_outcome=report.outcome.value if report is not None else "skipped",
             verification_detail=report.detail if report is not None else "",
             evidence_sources=tuple(sorted({e.source for e in run.evidence})),
-            answer=self._answer_view(run.answer) if run.answer is not None else None,
+            answer=self._answer_view(run.answer, label) if run.answer is not None else None,
             error=run.error,
+            retrieval_failure=run.retrieval_failure,
         )
+
+    # -- LIVE BYOK (request-scoped; never takes the OFFLINE service lock) ---------------
+
+    def _live(self, consent: bool, cost_acknowledged: bool) -> LiveGateway:
+        if self.live is None:
+            raise OperationNotPermittedError("LIVE BYOK is disabled")
+        if consent is not True or cost_acknowledged is not True:
+            raise LiveConsentError()
+        return self.live
+
+    def live_validate(
+        self,
+        fields: Mapping[str, str],
+        session_handle: str | None,
+        *,
+        consent: bool,
+        cost_acknowledged: bool,
+    ) -> LiveGrant:
+        """Validate a BYOK connection with a minimal paid probe, then authorize it.
+
+        Consent is checked before any connection parsing or provider call.
+
+        Raises:
+            OperationNotPermittedError: If BYOK is disabled.
+            LiveError: For consent, endpoint, authorization or capacity failures.
+            LiveProviderError: If a provider call fails.
+        """
+        gateway = self._live(consent, cost_acknowledged)
+        return gateway.validate(LiveConnection.from_fields(**fields), session_handle)
+
+    def live_ask(
+        self,
+        fields: Mapping[str, str],
+        session_handle: str,
+        authorization: str,
+        question: str,
+        *,
+        consent: bool,
+        cost_acknowledged: bool,
+    ) -> tuple[AnswerView, LiveSessionInfo]:
+        """LIVE grounded answer: 1 embedding, 1 search, at most 1 chat completion."""
+        gateway = self._live(consent, cost_acknowledged)
+        connection = LiveConnection.from_fields(**fields)
+        answer, info = gateway.run(
+            session_handle, authorization, connection, lambda pipeline: pipeline.answer(question)
+        )
+        return self._answer_view(answer, LIVE_LABEL), info
+
+    def live_agent(
+        self,
+        fields: Mapping[str, str],
+        session_handle: str,
+        authorization: str,
+        question: str,
+        *,
+        consent: bool,
+        cost_acknowledged: bool,
+    ) -> tuple[AgentView, LiveSessionInfo]:
+        """LIVE agent with the deterministic planner (one answer tool call)."""
+        gateway = self._live(consent, cost_acknowledged)
+        connection = LiveConnection.from_fields(**fields)
+        run, info = gateway.run(
+            session_handle,
+            authorization,
+            connection,
+            lambda pipeline: build_rag_agent(pipeline).run(question),
+        )
+        return self._agent_view(run, LIVE_LABEL), info
+
+    def live_orchestrate(
+        self,
+        fields: Mapping[str, str],
+        session_handle: str,
+        authorization: str,
+        question: str,
+        *,
+        consent: bool,
+        cost_acknowledged: bool,
+    ) -> tuple[OrchestrationView, LiveSessionInfo]:
+        """LIVE retrieval then deterministic verification (at most 2 tool calls)."""
+        gateway = self._live(consent, cost_acknowledged)
+        connection = LiveConnection.from_fields(**fields)
+        run, info = gateway.run(
+            session_handle,
+            authorization,
+            connection,
+            lambda pipeline: Orchestrator(
+                pipeline, failure_classifier=_classify_live_tool_failure,
+            ).run(question),
+        )
+        return self._orchestration_view(run, LIVE_LABEL), info
+
+    def live_revoke(self, session_handle: str) -> None:
+        """Revoke the session's LIVE authorization. No keys and no provider calls.
+
+        Raises:
+            OperationNotPermittedError: If BYOK is disabled.
+            AuthorizationError: If the handle is not genuine.
+        """
+        if self.live is None:
+            raise OperationNotPermittedError("LIVE BYOK is disabled")
+        self.live.revoke(session_handle)
 
     # -- evaluation --------------------------------------------------------------
 
@@ -529,6 +670,9 @@ def build_service(environ: Mapping[str, str] | None = None) -> KnowledgeService:
     With ``KNOWLEDGE_RAG_PUBLIC_DEMO=true`` only ``offline`` is accepted, and
     the approved samples are preloaded. See the module docstring.
 
+    ``KNOWLEDGE_RAG_BYOK_ENABLED`` must be exactly ``true`` to attach the LIVE
+    BYOK gateway. Unset, ``false`` or any malformed value leaves it disabled.
+
     Args:
         environ: Environment mapping; defaults to ``os.environ``.
 
@@ -536,6 +680,13 @@ def build_service(environ: Mapping[str, str] | None = None) -> KnowledgeService:
         The service. Constructing it makes no network calls.
     """
     env: Mapping[str, Any] = os.environ if environ is None else environ
+    service = _build_mode_service(env)
+    if str(env.get(BYOK_ENV_VAR, "false")).strip().lower() == "true":
+        service.live = LiveGateway()
+    return service
+
+
+def _build_mode_service(env: Mapping[str, Any]) -> KnowledgeService:
     raw = str(env.get(MODE_ENV_VAR, ExecutionMode.OFFLINE.value)).strip().lower()
     public_raw = str(env.get(PUBLIC_DEMO_ENV_VAR, "false")).strip().lower()
     if public_raw not in ("true", "false"):

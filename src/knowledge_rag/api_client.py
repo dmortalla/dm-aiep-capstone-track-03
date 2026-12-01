@@ -12,6 +12,7 @@ import httpx
 API_URL_ENV_VAR = "KNOWLEDGE_RAG_API_URL"
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 DEFAULT_TIMEOUT_SECONDS = 60.0
+LIVE_TIMEOUT_SECONDS = 75.0
 
 
 class BackendError(Exception):
@@ -63,10 +64,17 @@ class ApiClient:
         return cls(httpx.Client(base_url=url, timeout=DEFAULT_TIMEOUT_SECONDS, trust_env=False))
 
     def _call(
-        self, method: str, path: str, json: dict[str, object] | None = None
+        self,
+        method: str,
+        path: str,
+        json: dict[str, object] | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         try:
-            response = self._client.request(method, path, json=json)
+            if timeout is None:
+                response = self._client.request(method, path, json=json)
+            else:
+                response = self._client.request(method, path, json=json, timeout=timeout)
         except httpx.HTTPError:
             raise BackendError(None, "unreachable", "The backend API is unreachable.") from None
         try:
@@ -111,3 +119,57 @@ class ApiClient:
     def evaluation(self) -> dict[str, Any]:
         """GET /api/v1/evaluation."""
         return self._call("GET", "/api/v1/evaluation")
+
+    # LIVE BYOK. The connection (including keys) is sent per call and is never
+    # stored on this shared client: no attributes, headers or cookies.
+
+    def live_validate(
+        self, connection: dict[str, str], session_handle: str | None
+    ) -> dict[str, Any]:
+        """POST /api/v1/live/validate with explicit consent and cost acknowledgement."""
+        body: dict[str, object] = {
+            "connection": connection, "consent": True, "cost_acknowledged": True,
+        }
+        if session_handle:
+            body["session_handle"] = session_handle
+        return self._call("POST", "/api/v1/live/validate", body, timeout=LIVE_TIMEOUT_SECONDS)
+
+    def _live_run(
+        self,
+        operation: str,
+        connection: dict[str, str],
+        session_handle: str,
+        authorization: str,
+        question: str,
+    ) -> dict[str, Any]:
+        body: dict[str, object] = {
+            "connection": connection,
+            "consent": True,
+            "cost_acknowledged": True,
+            "session_handle": session_handle,
+            "authorization": authorization,
+            "question": question,
+        }
+        return self._call("POST", f"/api/v1/live/{operation}", body, timeout=LIVE_TIMEOUT_SECONDS)
+
+    def live_ask(
+        self, connection: dict[str, str], session_handle: str, authorization: str, question: str
+    ) -> dict[str, Any]:
+        """POST /api/v1/live/ask."""
+        return self._live_run("ask", connection, session_handle, authorization, question)
+
+    def live_agent(
+        self, connection: dict[str, str], session_handle: str, authorization: str, question: str
+    ) -> dict[str, Any]:
+        """POST /api/v1/live/agent."""
+        return self._live_run("agent", connection, session_handle, authorization, question)
+
+    def live_orchestrate(
+        self, connection: dict[str, str], session_handle: str, authorization: str, question: str
+    ) -> dict[str, Any]:
+        """POST /api/v1/live/orchestrate."""
+        return self._live_run("orchestrate", connection, session_handle, authorization, question)
+
+    def live_revoke(self, session_handle: str) -> dict[str, Any]:
+        """POST /api/v1/live/revoke (no keys)."""
+        return self._call("POST", "/api/v1/live/revoke", {"session_handle": session_handle})

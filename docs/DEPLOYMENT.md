@@ -1,8 +1,34 @@
 # Deployment: Docker, private GHCR and Azure Container Apps
 
-> **Status: prepared (D1), not executed.** Nothing here has been run against Azure or
-> GitHub Packages. Every step marked **[D2]** needs explicit human authorization first.
-> The security model is in [PUBLIC_DEMO_SECURITY.md](PUBLIC_DEMO_SECURITY.md).
+> **Status:**
+> - The D1 image was published and the owner-restricted D2 app was created (Step 32,
+>   2026-11-24).
+> - The enhanced candidate (UI-01 and LIVE-01) is **not** published or deployed.
+> - Public activation (Step 6) has **not** been performed.
+>
+> Every step marked **[D2]** needs explicit human authorization first. This includes
+> registry credentials, image publication, cloud changes, deployment, public ingress,
+> credential rotation, spending and destructive actions. The security model is in
+> [PUBLIC_DEMO_SECURITY.md](PUBLIC_DEMO_SECURITY.md). Milestone status is in
+> [PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+## Existing hosted deployment (historical record)
+
+These values were recorded at deployment time (Step 32). They are not a fresh cloud
+inspection, so confirm the current state read-only before relying on them.
+
+| Item | Value |
+|---|---|
+| Owner-restricted URL | <https://ca-taie-m11-t3-demo.livelysmoke-66bd643b.centralus.azurecontainerapps.io> |
+| Revision | `ca-taie-m11-t3-demo--fqd37pa` |
+| Image (both containers) | `ghcr.io/dmortalla/knowledge-rag@sha256:086a4f0da5f017114158fc54e4f61e19dae648e8e4c9d801def0fdcc9841ea33` |
+| Source commit | `6c771b3` (D1). Earlier than the enhanced UI-01 and LIVE-01 candidate. |
+| Configuration | OFFLINE public demo, BYOK flag absent, one `owner-preflight` /32 Allow rule, Consumption, 0 to 1 replicas, `ghcr-pull-token` the only secret |
+| Verified then | HTTPS health 200, HTTP 301 to HTTPS, no FastAPI response on the public path, port 8000 unreachable, both containers ready |
+| Not yet verified | Second-network denial, cold start and scale-to-zero, human browser acceptance |
+
+The recorded ingress policy allowed only the owner's IPv4 address. A second-network
+denial check remains pending.
 
 ## Target topology
 
@@ -26,8 +52,9 @@ Recruiter browser --HTTPS--> Azure Container Apps ingress (port 8501 only)
   **private** in GHCR.
 - The deployment runs `KNOWLEDGE_RAG_MODE=offline` with `KNOWLEDGE_RAG_PUBLIC_DEMO=true`.
   The service then refuses any other mode, refuses caller-supplied documents, and
-  preloads the approved samples. No Azure AI Search or Azure OpenAI setting or secret
-  is configured, so no paid provider can be reached.
+  preloads the approved samples. The historical D1 deployment had no Azure AI Search
+  or Azure OpenAI settings. Anonymous activation of the enhanced release also requires
+  the LIVE BYOK flag to be absent.
 
 ## Environment variables
 
@@ -36,6 +63,7 @@ Recruiter browser --HTTPS--> Azure Container Apps ingress (port 8501 only)
 | `KNOWLEDGE_RAG_MODE` | api | `offline` | `offline` or `live`. Any other value means not ready. Never falls back. |
 | `KNOWLEDGE_RAG_PUBLIC_DEMO` | api | `true` | `true` or `false`. With `true`, only `offline` is accepted. Any other value is not ready. |
 | `KNOWLEDGE_RAG_API_URL` | ui | `http://127.0.0.1:8000` | Backend origin. HTTP(S), no credentials, path, query or fragment. |
+| `KNOWLEDGE_RAG_BYOK_ENABLED` | api | unset (`false`) | `true` enables LIVE BYOK (user-supplied Azure keys). Any other value leaves it off. Not user authentication; owner-restricted enablement only. See "LIVE BYOK enablement". |
 | `KNOWLEDGE_RAG_HEALTH_ROLE` | ui | unset | `ui` makes the Docker `HEALTHCHECK` probe Streamlit instead of the API. |
 | `STREAMLIT_BROWSER_GATHER_USAGE_STATS` | ui | `false` | Streamlit usage statistics stay off. |
 | `AZURE_*` | api | none | LIVE only. **Never set in the public deployment.** See "Private LIVE deployment". |
@@ -69,7 +97,10 @@ The accepted C05 MCP server is a separate read-only stdio entry point. It is not
 in the container and has no HTTP surface. Run it locally with
 `python -m knowledge_rag.mcp --demo-corpus`.
 
-## Proposed Azure resources (D2)
+## Azure resources (D2)
+
+The environment, budget and app below exist (Step 32). The table is the approved
+specification that later steps verify against.
 
 | Item | Name | Notes |
 |---|---|---|
@@ -196,6 +227,10 @@ Run the steps in order, in PowerShell 7.4 or later, from the repository root, si
 with `az login`. Run one block at a time and stop on any error. Keep Azure CLI debug,
 PowerShell tracing and transcription off for credential entry. Never list secret values.
 
+Steps 0 to 4 describe first-time creation. Step 32 reused the approved budget and
+environment and created the app. The create preflight refuses existing resources.
+For a new image on the existing app, use the enhanced release procedure below.
+
 ### Step 0: preflight (read-only)
 
 ```powershell
@@ -211,6 +246,8 @@ $App = 'ca-taie-m11-t3-demo'
 $BudgetName = 'budget-taie-m11-t3-demo'
 $Tags = @('project=taie-m11-t3', 'purpose=d1-public-demo')
 $ImageRef = '<IMAGE_REF>'  # paste the digest reference from the publication step
+$PreflightOperation = 'create'  # change to 'update' for an approved existing-app update or rollback
+$ExpectedOwnerRange = $null
 
 $account = az account show --output json | ConvertFrom-Json
 if ($account.id -ne $Sub) { throw "Wrong subscription: $($account.id). Run az account set first." }
@@ -224,8 +261,23 @@ foreach ($ns in 'Microsoft.App', 'Microsoft.Consumption') {
 if ($ImageRef -notmatch '^ghcr\.io/dmortalla/knowledge-rag@sha256:[0-9a-f]{64}$') {
     throw 'ImageRef must be the digest-pinned GHCR reference, not a tag.'
 }
-$clash = az resource list --resource-group $Rg --query "[?name=='$App' || name=='$EnvName'].name" --output tsv
-if ($clash) { throw "Already exists: $clash. Use the rollback or update path, not create." }
+switch -CaseSensitive ($PreflightOperation) {
+    'create' {
+        $clash = az resource list --resource-group $Rg --query "[?name=='$App' || name=='$EnvName'].name" --output tsv
+        if ($clash) { throw "Already exists: $clash. Use the approved existing-resource procedure." }
+    }
+    'update' {
+        $expectedApp = "/subscriptions/$Sub/resourceGroups/$Rg/providers/Microsoft.App/containerApps/$App"
+        $expectedEnv = "/subscriptions/$Sub/resourceGroups/$Rg/providers/Microsoft.App/managedEnvironments/$EnvName"
+        $EnvId = az containerapp env show --subscription $Sub --name $EnvName --resource-group $Rg --query id --output tsv
+        $existing = az containerapp show --subscription $Sub --name $App --resource-group $Rg --query '{id:id, environment:properties.environmentId, legacyEnvironment:properties.managedEnvironmentId}' --output json | ConvertFrom-Json
+        $appEnvironment = $existing.environment ?? $existing.legacyEnvironment
+        if ($existing.id -ine $expectedApp -or $EnvId -ine $expectedEnv -or $appEnvironment -ine $EnvId) {
+            throw 'Existing app or environment identity differs from the approved target.'
+        }
+    }
+    default { throw 'Preflight operation must be create or update.' }
+}
 'PREFLIGHT PASS'
 ```
 
@@ -412,6 +464,9 @@ function Set-DemoSpec {
     $parsed = $null
     if (-not [System.Net.IPAddress]::TryParse($OwnerIp, [ref]$parsed) -or
         $parsed.AddressFamily -ne 'InterNetwork' -or $parsed.ToString() -ne $OwnerIp) { throw 'Enter a dotted IPv4 address.' }
+    if ($ExpectedOwnerRange -and "$OwnerIp/32" -cne $ExpectedOwnerRange) {
+        throw 'Owner IPv4 differs from the existing approved ingress rule.'
+    }
     $doc = Get-Content -Raw -LiteralPath docs/DEPLOYMENT.md
     $fence = [string]::new([char]96, 3)
     $blocks = [regex]::Matches($doc, '(?m)^' + $fence + 'yaml\r?\n([\s\S]*?)^' + $fence + '\s*$')
@@ -454,9 +509,23 @@ if (-not $Fqdn) { throw 'Ingress hostname is missing.' }
 Run every check before Step 6. If a check fails, keep the restriction in place or
 disable ingress via Step 8.
 
+For the initial OFFLINE checks, leave `$ExpectByok` unset or false. The
+owner-restricted enablement block below sets it to true for the hosted BYOK checks.
+
 ```powershell
-$show = az containerapp show --name $App --resource-group $Rg --query '{identity:identity.type, profile:properties.workloadProfileName, ingress:properties.configuration.ingress, template:properties.template}' --output json | ConvertFrom-Json
+$show = az containerapp show --name $App --resource-group $Rg --query '{identity:identity.type, profile:properties.workloadProfileName, mode:properties.configuration.activeRevisionsMode, latest:properties.latestRevisionName, ready:properties.latestReadyRevisionName, ingress:properties.configuration.ingress, registries:properties.configuration.registries, template:properties.template}' --output json | ConvertFrom-Json
+$active = @(az containerapp revision list --name $App --resource-group $Rg --query '[?properties.active].name' --output tsv)
+if ($show.mode -ne 'Single' -or -not $show.ready -or $show.latest -ne $show.ready -or
+    $active.Count -ne 1 -or $active[0] -ne $show.ready) { throw 'The expected latest revision is not the sole active ready revision.' }
 $ing = $show.ingress
+$traffic = @($ing.traffic)
+if ($traffic.Count -ne 1 -or $traffic[0].latestRevision -ne $true -or $traffic[0].weight -ne 100) {
+    throw 'Ingress traffic differs from the approved latest-revision routing.'
+}
+$registry = @($show.registries)
+if ($registry.Count -ne 1 -or $registry[0].server -ne 'ghcr.io' -or
+    $registry[0].username -ne 'dmortalla' -or $registry[0].passwordSecretRef -ne 'ghcr-pull-token' -or
+    $registry[0].identity) { throw 'Private registry configuration differs.' }
 if (-not $ing.external -or $ing.targetPort -ne 8501 -or $ing.allowInsecure -ne $false -or $ing.transport -ne 'Auto') {
     throw 'Ingress differs from the approved HTTPS setup.'
 }
@@ -472,14 +541,23 @@ if (@($containers).Count -ne 2 -or (($containers.name | Sort-Object) -join ',') 
     @($containers | Where-Object { $_.image -cne $ImageRef }).Count) { throw 'Container names or image digests differ.' }
 $api = $containers | Where-Object { $_.name -eq 'api' }
 $ui = $containers | Where-Object { $_.name -eq 'ui' }
+if ($api.resources.cpu -ne 0.25 -or $api.resources.memory -ne '0.5Gi' -or
+    $ui.resources.cpu -ne 0.5 -or $ui.resources.memory -ne '1Gi') { throw 'Container resource allocations differ.' }
+$scaleRules = @($show.template.scale.rules)
+if ($scaleRules.Count -ne 1 -or $scaleRules[0].name -ne 'http' -or
+    $scaleRules[0].http.metadata.concurrentRequests -ne '50') { throw 'HTTP scaling rule differs.' }
 $apiEnv = @{}
 $api.env | ForEach-Object { $apiEnv.Add($_.name, $_.value) }
 $uiEnv = @{}
 $ui.env | ForEach-Object { $uiEnv.Add($_.name, $_.value) }
-if ($apiEnv.Count -ne 2 -or $apiEnv['KNOWLEDGE_RAG_MODE'] -cne 'offline' -or
+$expectedApiEnvCount = if ($ExpectByok -eq $true) { 3 } else { 2 }
+if ($apiEnv.Count -ne $expectedApiEnvCount -or $apiEnv['KNOWLEDGE_RAG_MODE'] -cne 'offline' -or
     $apiEnv['KNOWLEDGE_RAG_PUBLIC_DEMO'] -cne 'true' -or $uiEnv.Count -ne 2 -or
     $uiEnv['KNOWLEDGE_RAG_API_URL'] -cne 'http://127.0.0.1:8000' -or
     $uiEnv['KNOWLEDGE_RAG_HEALTH_ROLE'] -cne 'ui') { throw 'Container environment differs.' }
+if ($ExpectByok -eq $true -and $apiEnv['KNOWLEDGE_RAG_BYOK_ENABLED'] -cne 'true') {
+    throw 'Restricted BYOK flag is missing.'
+}
 $probeShape = { param($container) ($container.probes | ForEach-Object {
     "$($_.type):$($_.httpGet.port):$($_.httpGet.path)"
 } | Sort-Object) -join ',' }
@@ -513,7 +591,8 @@ if (Test-NetConnection -ComputerName $Fqdn -Port 8000 -InformationLevel Quiet) {
 In a private browser window, check:
 
 1. The page opens without sign-in.
-2. The sidebar shows `OFFLINE deterministic evidence`, `Ready: yes` and **Public demo**.
+2. The page shows the `OFFLINE deterministic evidence` badge, the `Ready` status `yes`
+   and the **Public demo** notice.
 3. The index has 3 chunks before any action.
 4. **Ask** returns the refund answer citing `refund_policy.md`.
 5. **Agent** shows `final_answer` with 1 tool call.
@@ -530,13 +609,29 @@ the owner's network still receives 200. Save these nonsecret results before acti
 if ((Read-Host 'Type VERIFIED only after every Step 5 check passes and public exposure is approved') -cne 'VERIFIED') {
     throw 'Keep the owner-only restriction.'
 }
+$release = az containerapp show --name $App --resource-group $Rg --query "{mode:properties.configuration.activeRevisionsMode,latest:properties.latestRevisionName,ready:properties.latestReadyRevisionName,api:properties.template.containers[?name=='api']}" --output json | ConvertFrom-Json
+$active = @(az containerapp revision list --name $App --resource-group $Rg --query '[?properties.active].name' --output tsv)
+if ($release.mode -ne 'Single' -or -not $release.ready -or $release.latest -ne $release.ready -or
+    $active.Count -ne 1 -or $active[0] -ne $release.ready -or @($release.api).Count -ne 1) {
+    throw 'A single current ready API revision is required before public activation.'
+}
+$entries = $release.api[0].env
+if (@($entries | Where-Object { $_.name -eq 'KNOWLEDGE_RAG_BYOK_ENABLED' }).Count -or
+    ($entries | Where-Object { $_.name -eq 'KNOWLEDGE_RAG_MODE' }).value -cne 'offline' -or
+    ($entries | Where-Object { $_.name -eq 'KNOWLEDGE_RAG_PUBLIC_DEMO' }).value -cne 'true') {
+    throw 'Public activation requires the OFFLINE public demo with the BYOK flag removed.'
+}
 az containerapp ingress access-restriction remove --name $App --resource-group $Rg --rule-name owner-preflight --output none
-$rules = az containerapp ingress access-restriction list --name $App --resource-group $Rg --output json | ConvertFrom-Json
-if ($rules) { throw 'Unexpected remaining ingress rules.' }
+$ruleJson = az containerapp ingress access-restriction list --name $App --resource-group $Rg --output json
+if (-not ($ruleJson -join '').Trim()) { throw 'Missing ingress rule response.' }
+$rules = ConvertFrom-Json -InputObject ($ruleJson -join "`n") -NoEnumerate -ErrorAction Stop
+if ($rules -isnot [array] -or $rules.Count -ne 0) { throw 'Ingress rules are not confirmed empty.' }
 ```
 
-With no rules, all traffic is allowed. Repeat the browser checklist
-from a device on a different network, with no Azure or GitHub session.
+With no rules, all traffic is allowed. If the rule check fails after removal and
+exposure cannot be confirmed, use the approved Step 8 kill switch. After a successful
+activation, repeat the browser checklist from another network without an Azure or
+GitHub session.
 
 ### Step 7: cold start and scale-to-zero [D2]
 
@@ -579,9 +674,9 @@ down. Ingress disablement alone does not verify immediate replica termination. I
 must stop immediately or the replica persists, delete the app as shown below.
 
 **Restore or roll back:** select a previously approved, verified private GHCR digest
-and assign it to `$ImageRef`. If using a fresh shell, load the same variables and
-`Set-DemoSpec` function from Steps 0, 3 and 4, retrieving the environment ID
-read-only. Skip create-only commands and the name-clash guard for the existing app.
+and assign it to `$ImageRef`. Run Step 0 with `$PreflightOperation = 'update'` and
+load only the `Set-DemoSpec` function definition from Step 4. Use the authorized owner IPv4. The update preflight
+retrieves the environment ID and verifies the existing app.
 Disable ingress first. Then apply the owner-restricted spec, using the current pull
 token, and reacquire the Azure hostname.
 
@@ -615,6 +710,207 @@ az rest --method delete --url $budgetUrl
 
 [Azure Container Apps ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-how-to).
 [Ingress access restrictions CLI](https://learn.microsoft.com/en-us/cli/azure/containerapp/ingress/access-restriction).
+
+## LIVE BYOK enablement (LIVE-01; separate authorization)
+
+LIVE BYOK lets a user run against their own Azure resources with their own keys (README,
+"Dual-mode operation"). The deployed app keeps `KNOWLEDGE_RAG_BYOK_ENABLED` unset, so BYOK
+is off. **Public anonymous LIVE activation is not authorized.** The flag may be enabled
+only on the owner-restricted app, and only with its own approval. Step 6 refuses public
+activation while the flag is present, and that invariant must not be removed.
+
+### Consolidated release order
+
+| # | Stage | State |
+|---|---|---|
+| 1 | LIVE-01 implementation, independent review and reciprocal acceptance | Done (Step 46.2) |
+| 2 | Local real LIVE verification (below) | Done: 4 of 4 (Steps 41 and 47) |
+| 3 | Release documentation acceptance | Done (Step 48.2) |
+| 4 | Private Git release of the combined UI-01 and LIVE-01 candidate | Pending |
+| 5 | One immutable image build and private GHCR publication (Private GHCR, above) | Pending |
+| 6 | Update the existing app to the new digest with `Set-DemoSpec -Operation update`, owner-only rule kept | Pending |
+| 7 | Hosted OFFLINE checks (Step 5, browser checklist, Step 7) and personal hosted verification | Pending |
+| 8 | Optional owner-restricted BYOK enablement and hosted real LIVE verification (below) | Pending; separate authorization |
+| 9 | Remove the BYOK flag if set, verify the ready OFFLINE revision and repeat Step 5. Public activation (Step 6) requires separate approval. | Pending |
+
+### Enhanced release procedure [D2; each stage separately authorized]
+
+1. **Verify the exact accepted candidate.** From the release checkout, use PowerShell
+   7.4 or later. Supply a local text copy of the final accepted manifest with exactly
+   16 rows in report order (`SHA-256`, byte count, repository-relative path, separated
+   by spaces, with no headings or annotations). Take the approved binding from the
+   authenticated review evidence. The block reads the checkout and checks each digest
+   and byte count before comparing the aggregate binding.
+
+   ```powershell
+   $paths = '.streamlit/config.toml', 'docs/DEPLOYMENT.md', 'docs/PROJECT_STATUS.md',
+       'docs/PUBLIC_DEMO_SECURITY.md', 'README.md', 'src/knowledge_rag/api_client.py',
+       'src/knowledge_rag/api.py', 'src/knowledge_rag/byok.py', 'src/knowledge_rag/service.py',
+       'streamlit_app.py', 'tests/test_byok.py', 'tests/test_public_demo_security.py',
+       'tests/test_streamlit_app.py', 'src/knowledge_rag/orchestration.py',
+       'src/knowledge_rag/pipeline.py', 'src/knowledge_rag/agent.py'
+   $ErrorActionPreference = 'Stop'
+   $root = git rev-parse --show-toplevel
+   if ($LASTEXITCODE -ne 0 -or -not $root) { throw 'Run inside the release checkout.' }
+   $approvedRows = @(Get-Content -LiteralPath (Read-Host 'Path to the authenticated candidate manifest') -ErrorAction Stop)
+   $approvedBinding = Read-Host 'Approved candidate binding from the review evidence'
+   if ($approvedRows.Count -ne $paths.Count -or $approvedBinding -cnotmatch '^[a-f0-9]{32}$') {
+       throw 'Expected 16 manifest rows and a full approved binding.'
+   }
+   $lines = for ($i = 0; $i -lt $paths.Count; $i++) {
+       $p = $paths[$i]
+       $row = [regex]::Match($approvedRows[$i], '^([a-f0-9]{64}) +([0-9]+) +(\S+)$')
+       if (-not $row.Success -or $row.Groups[3].Value -cne $p) {
+           throw "Invalid manifest row or order at $p."
+       }
+       $bytes = [IO.File]::ReadAllBytes((Join-Path $root $p))
+       $digest = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+       if ($bytes.LongLength -ne [long]$row.Groups[2].Value -or $digest -cne $row.Groups[1].Value) {
+           throw "Candidate size or SHA-256 differs at $p."
+       }
+       '{0}  {1}' -f $digest, $p
+   }
+   $manifest = [System.Text.Encoding]::UTF8.GetBytes((($lines -join "`n") + "`n"))
+   $binding = [Convert]::ToHexString([System.Security.Cryptography.MD5]::HashData($manifest)).ToLowerInvariant()
+   if ($binding -cne $approvedBinding) { throw 'Candidate binding differs from the approved binding.' }
+   'CANDIDATE PASS'
+   ```
+
+2. **Private Git release** (separately authorized). Commit exactly the accepted paths to
+   `main`. Check that the diff from the approved base contains exactly the 16 manifest
+   paths. From the repository root, repeat the candidate check against the approved
+   manifest. In the same session, verify the commit's file bytes (Git checkout filters
+   and line-ending conversion can affect the working copy):
+
+   ```powershell
+   $ReleaseCommit = git rev-parse --verify HEAD
+   if ($LASTEXITCODE -ne 0 -or $ReleaseCommit -cnotmatch '^[a-f0-9]{40}$') { throw 'Cannot resolve the release commit.' }
+   foreach ($p in $paths) {
+       $raw = git hash-object --no-filters -- $p
+       if ($LASTEXITCODE -ne 0 -or $raw -cnotmatch '^[a-f0-9]{40}$') { throw "Cannot hash $p." }
+       $blob = git rev-parse --verify "${ReleaseCommit}:$p"
+       if ($LASTEXITCODE -ne 0 -or $blob -cne $raw) { throw "Commit bytes differ at $p." }
+   }
+   ```
+
+   Push the verified commit to the private repository and confirm the pushed commit ID.
+   Build from a clean checkout at that commit.
+3. **Image publication.** Run "Private GHCR" with the new commit, then "Verify the package
+   is private". Record the full commit and the new `$ImageRef` digest.
+4. **Owner-restricted update.** In a fresh shell at the repository root, run Step 0 with
+   the new digest and `$PreflightOperation = 'update'`. Confirm the existing budget and
+   its alert period through an approved read-only check. Load only the `Set-DemoSpec`
+   function definition from Step 4. Keep the existing owner rule and use the current
+   separately authorized pull credential. Stop if the approved owner IP or pull
+   credential needs to change.
+
+   ```powershell
+   $existingRules = @(az containerapp ingress access-restriction list --name $App --resource-group $Rg --subscription $Sub --output json | ConvertFrom-Json)
+   if ($existingRules.Count -ne 1 -or $existingRules[0].name -ne 'owner-preflight' -or
+       $existingRules[0].action -ne 'Allow' -or $existingRules[0].ipAddressRange -notmatch '^\d{1,3}(\.\d{1,3}){3}/32$') {
+       throw 'Expected the existing owner-only IPv4 rule.'
+   }
+   $ExpectedOwnerRange = $existingRules[0].ipAddressRange
+   Set-DemoSpec -Operation update
+   $Fqdn = az containerapp show --name $App --resource-group $Rg --subscription $Sub --query properties.configuration.ingress.fqdn --output tsv
+   if (-not $Fqdn) { throw 'Ingress hostname is missing.' }
+   ```
+
+   The spec keeps the owner-only restriction and deploys the OFFLINE sample demo
+   with the BYOK flag absent.
+5. **Configuration invariance and health.** With `$ExpectByok` unset, run every Step 5
+   check:
+   - the new revision is the sole active ready revision and both containers use the new digest;
+   - the environment variables, probes, resource allocation, scale rules and registry reference;
+   - no managed identity;
+   - HTTPS health, the HTTP redirect, no FastAPI response on the public path, and port
+     8000 unreachable.
+6. **Hosted human acceptance.** Run the Step 5 browser checklist on the owner's network,
+   and prove second-network denial. Then run Step 7 (cold start and scale-to-zero).
+   Record nonsecret results only.
+7. **Optional hosted BYOK** under "Owner-restricted hosted enablement" (below). Remove
+   the flag afterwards and repeat Step 5.
+8. **Public activation** only through Step 6, with separate approval. The BYOK flag must
+   be absent.
+
+**Rollback or suspension:**
+
+- The kill switch and "Restore or roll back" are in Step 8.
+- The last known good digest is the Step 32 image in "Existing hosted deployment". After
+  a rollback, repeat Steps 5 and 7 while restricted.
+
+**Credential rotation and teardown:** follow "Rotation, expiry and pull failure" and Step 8.
+Revoke any publisher token after publication. Revoke the pull token after teardown.
+
+### Local real LIVE verification [separately authorized; billable]
+
+Run the app locally as in "Local Docker", or with uvicorn and Streamlit, adding
+`KNOWLEDGE_RAG_BYOK_ENABLED=true` to the **API** process only. The human enters their
+own endpoints and keys in the LIVE panel; nobody else reads or records them. Use a
+Search **query** key against an existing index in the C01 schema.
+
+1. Validate the connection (1 embedding, 1 search, 1 chat completion).
+2. Run Ask, Agent and Orchestration once each with the refund question.
+3. Click Clear Credentials, confirm that the key fields are empty, and confirm that Run
+   is disabled. Confirm the explicit server-side revocation acknowledgement before
+   stopping the API. End LIVE Session and confirm the UI returns to OFFLINE.
+4. Record only non-secret evidence: resource hosts, index and deployment names, outcomes,
+   citation sources and timings. Never record keys, tokens or raw provider responses.
+
+The four operations make at most 14 provider calls, with a combined chat output cap
+of 1,516 tokens. Validate followed by Orchestration alone makes at most 8 calls with a
+516-token cap. Stop on unexpected results and diagnose before authorizing repeats.
+These are call and output-token limits. Verify the actual deployment pricing and
+input-token usage separately before any billable run.
+
+**Results (actual local Azure, accepted):**
+
+- Step 41: Validate, Ask and Agent PASS. Orchestration withheld its answer (FAIL).
+- Step 45A: Validate PASS. Orchestration `retrieval_failed` with `citation_error`
+  (FAIL). Explicit revocation acknowledgement unconfirmed.
+- Step 47, after the Orchestration generation-contract correction: Validate PASS.
+  Orchestration `verified_answer`, with the refund sentence cited to `refund_policy.md`
+  chunk 0.
+  - 8 provider calls, derived from the code paths.
+  - Revocation explicitly acknowledged.
+
+Cumulative: **4 of 4**. Token usage and billed cost were not measured. No hosted LIVE run
+has taken place.
+
+### Owner-restricted hosted enablement [D2; separately authorized]
+
+Confirm that ingress is still owner-restricted, then add the flag to the API container
+only. This creates a new revision.
+
+```powershell
+$rules = @(az containerapp ingress access-restriction list --name $App --resource-group $Rg --output json | ConvertFrom-Json)
+if (-not $DemoOwnerIp -or $rules.Count -ne 1 -or $rules[0].name -ne 'owner-preflight' -or
+    $rules[0].action -ne 'Allow' -or $rules[0].ipAddressRange -ne "$DemoOwnerIp/32") {
+    throw 'Ingress is not owner-restricted. BYOK must not be enabled.'
+}
+az containerapp update --name $App --resource-group $Rg --container-name api --set-env-vars KNOWLEDGE_RAG_BYOK_ENABLED=true --output none
+$apiEnv = az containerapp show --name $App --resource-group $Rg --query "properties.template.containers[?name=='api'].env[]" --output json | ConvertFrom-Json
+if (($apiEnv | Where-Object { $_.name -eq 'KNOWLEDGE_RAG_BYOK_ENABLED' }).value -cne 'true') {
+    throw 'BYOK flag was not applied.'
+}
+if (@($apiEnv | Where-Object { $_.name -like 'AZURE_*' }).Count) { throw 'AZURE_* settings must not exist.' }
+$ExpectByok = $true
+```
+
+With the flag set, Step 5's API environment check expects three variables: the two
+public-demo variables plus `KNOWLEDGE_RAG_BYOK_ENABLED=true`. Then, from the owner's
+network, repeat the local real LIVE steps through the hosted URL.
+
+**Disable or roll back:** remove the flag; the next revision serves OFFLINE only.
+
+```powershell
+az containerapp update --name $App --resource-group $Rg --container-name api --remove-env-vars KNOWLEDGE_RAG_BYOK_ENABLED --output none
+$ExpectByok = $false
+```
+
+Disabling BYOK makes the backend refuse every LIVE route immediately in the new revision.
+Server-side authorizations live only in the old process and disappear with it. For a full
+stop, use the kill switch in Step 8.
 
 ## Private LIVE deployment (separate authorization; not part of D1)
 
