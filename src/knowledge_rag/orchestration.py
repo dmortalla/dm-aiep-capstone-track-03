@@ -55,7 +55,7 @@ VERIFICATION_METHOD = "deterministic structural and extractive checks (not seman
 RETRIEVAL_TOOLS = frozenset({SEARCH_TOOL, ANSWER_TOOL})
 # The verification role accepts only verbatim, singly cited source sentences, so the
 # retrieval role's answer tool states that contract to the model. Ask and Agent keep
-# the shared SYSTEM_PROMPT.
+# their own citation instructions without applying this extractive-only contract.
 ORCHESTRATION_ANSWER_RULES = (
     "For a supported answer, output only complete sentences ending in a period and "
     "copied verbatim from the numbered sources. After each sentence, add exactly one "

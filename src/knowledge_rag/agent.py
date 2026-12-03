@@ -734,6 +734,8 @@ def build_rag_agent(
     pipeline: RagPipeline,
     planner: Planner | None = None,
     policy: HarnessPolicy | None = None,
+    *,
+    answer_system_prompt: str | None = None,
 ) -> ToolAgent:
     """Build a harnessed agent over the RAG tools.
 
@@ -741,12 +743,13 @@ def build_rag_agent(
         pipeline: Pipeline backing the tools.
         planner: Planner to use; defaults to :class:`DeterministicPlanner`.
         policy: Harness limits.
+        answer_system_prompt: Optional system prompt for the answer tool.
 
     Returns:
         The agent. No provider is called until :meth:`ToolAgent.run`.
     """
     return ToolAgent(
         planner if planner is not None else DeterministicPlanner(),
-        build_rag_tools(pipeline),
+        build_rag_tools(pipeline, answer_system_prompt=answer_system_prompt),
         policy,
     )

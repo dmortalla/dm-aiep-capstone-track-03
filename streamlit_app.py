@@ -44,10 +44,10 @@ CITATION_COLUMNS = {
     "source": st.column_config.TextColumn("Source document"),
     "chunk": st.column_config.NumberColumn("Chunk", width="small"),
 }
-OFFLINE_MODE = "OFFLINE Demo"
+OFFLINE_MODE = "Offline Demo"
 LIVE_MODE = "LIVE Azure AI"
 MODE_LABELS = {
-    OFFLINE_MODE: ":material/science: OFFLINE Demo",
+    OFFLINE_MODE: f":material/science: {OFFLINE_MODE}",
     LIVE_MODE: ":material/cloud: LIVE Azure AI",
 }
 # (field, label, placeholder, secret). These are the only LIVE connection fields.
@@ -105,7 +105,7 @@ def mode_badge(label: str) -> None:
     if label == "LIVE":
         st.badge("LIVE Azure evidence", icon=":material/cloud_done:", color="green")
     elif label == "OFFLINE":
-        st.badge("OFFLINE deterministic evidence", icon=":material/science:", color="orange")
+        st.badge("Offline deterministic evidence", icon=":material/science:", color="orange")
 
 
 def answer_panel(text: str, grounded: bool | None = None) -> None:
@@ -148,18 +148,19 @@ def live_revoke() -> bool | None:
 
 
 def live_end(reason: str, *, keep_endpoints: bool, to_offline: bool) -> None:
-    """Revoke server-side, then clear local credentials; optionally return to OFFLINE."""
+    """Revoke server-side, clear local credentials, and reset navigation when leaving LIVE."""
     confirmed = live_revoke()
     live_clear_state(keep_endpoints=keep_endpoints)
     if to_offline:
         st.session_state["execution_mode"] = OFFLINE_MODE
+        st.session_state["section"] = "Knowledge"
     st.session_state["live_notice"] = (reason, confirmed)
 
 
 def on_mode_change() -> None:
     """Leaving LIVE ends the LIVE context: no credential-bearing state stays active."""
     if st.session_state.get("execution_mode") != LIVE_MODE:
-        live_end("LIVE session ended.", keep_endpoints=False, to_offline=False)
+        live_end("LIVE session ended.", keep_endpoints=False, to_offline=True)
 
 
 def live_expired() -> bool:
@@ -381,7 +382,7 @@ with st.container(horizontal=True, gap="small"):
     st.badge("Retrieval augmented generation", icon=":material/manage_search:", color="gray")
 st.title(APP_TITLE, anchor=False)
 st.subheader(APP_SUBTITLE, anchor=False)
-st.caption("  \n".join(ATTRIBUTION))
+interface_caption = st.empty()
 st.divider()
 
 # -- execution status ----------------------------------------------------------------
@@ -403,15 +404,20 @@ except BackendError as exc:
             title="LIVE credentials cleared",
         )
     show_backend_error(exc)
+    st.caption("  \n".join(ATTRIBUTION))
     st.stop()
 
+interface_caption.caption(
+    f"FastAPI backend · Streamlit interface · API version {status['api_version']}"
+)
 with st.container(horizontal=True, gap="small", vertical_alignment="center"):
     st.markdown("**Execution evidence**")
     if status["ready"]:
         mode_badge(status["evidence_label"])
 with st.container(horizontal=True, gap="medium"):
-    st.metric("Mode", status["mode"].upper(), border=True)
-    st.metric("Ready", "yes" if status["ready"] else "no", border=True)
+    mode = status["mode"]
+    st.metric("Mode", "Offline" if mode == "offline" else mode.upper(), border=True)
+    st.metric("Ready", "Yes" if status["ready"] else "No", border=True)
     if status["indexed_chunks"] is not None:
         st.metric("Indexed chunks", status["indexed_chunks"], border=True)
 if not status["ready"]:
@@ -423,7 +429,7 @@ byok_enabled = bool(status.get("byok_enabled"))
 if status.get("public_demo"):
     st.info(
         (
-            "The OFFLINE Demo uses approved sample knowledge, and its answers come from "
+            "The Offline Demo uses approved sample knowledge, and its answers come from "
             "deterministic extractive code, not a live Azure AI model. LIVE Azure AI uses only "
             "the Azure resources and keys you provide."
         )
@@ -475,7 +481,7 @@ if section == "Knowledge" and live_mode:
     st.info(
         "LIVE Azure AI queries your existing Azure AI Search index read-only with a query "
         "key. It never writes, creates or deletes anything. Sample ingestion applies to the "
-        "OFFLINE Demo only.",
+        "Offline Demo only.",
         title="Read-only knowledge",
         icon=":material/lock:",
     )
@@ -532,7 +538,7 @@ elif section in ("Ask", "Agent", "Orchestration"):
         )
         if not live_ready:
             st.caption("Validate a LIVE connection above to enable LIVE runs.")
-    with st.form(f"form_{section}"):
+    with st.form(f"form_{section}", enter_to_submit=False):
         question = st.text_input(
             "Question",
             value="How many days do customers have to request a refund?",
@@ -622,7 +628,7 @@ elif section in ("Ask", "Agent", "Orchestration"):
 
 else:
     st.header("Deterministic evaluation", anchor=False)
-    st.caption("Deterministic C04 suite. This is always OFFLINE evidence, whatever the mode.")
+    st.caption("Deterministic C04 suite. This is always Offline evidence, whatever the mode.")
     if live_mode:
         st.caption("LIVE Azure AI does not change Evaluation: no Azure call is made here.")
     try:
@@ -694,4 +700,4 @@ if live_slot is not None:
 # -- footer ---------------------------------------------------------------------------
 
 st.divider()
-st.caption(f"FastAPI backend · Streamlit interface · API version {status['api_version']}")
+st.caption("  \n".join(ATTRIBUTION))

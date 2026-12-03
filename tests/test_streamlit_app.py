@@ -62,12 +62,12 @@ def _metric(at: AppTest, label: str) -> str:
 
 def test_initial_render_shows_offline_mode_and_readiness() -> None:
     at = _run(build_service({}))
-    assert _metric(at, "Mode") == "OFFLINE"
-    assert _metric(at, "Ready") == "yes"
+    assert _metric(at, "Mode") == "Offline"
+    assert _metric(at, "Ready") == "Yes"
     assert _metric(at, "Indexed chunks") == "0"
     # st.badge is stored as a Markdown element: ":orange-badge[<icon> <label>]".
     assert any(
-        m.value.startswith(":orange-badge[") and "OFFLINE deterministic evidence" in m.value
+        m.value.startswith(":orange-badge[") and "Offline deterministic evidence" in m.value
         for m in at.markdown
     )
 
@@ -116,7 +116,7 @@ def test_evaluation_section_shows_offline_metrics() -> None:
 
 def test_live_not_ready_is_shown_and_actions_fail_closed() -> None:
     at = _run(build_service({"KNOWLEDGE_RAG_MODE": "live"}), "Ask", submit=True)
-    assert _metric(at, "Mode") == "LIVE" and _metric(at, "Ready") == "no"
+    assert _metric(at, "Mode") == "LIVE" and _metric(at, "Ready") == "No"
     assert at.warning  # not-ready notice in the sidebar
     assert at.error and any("service_unavailable" in e.value for e in at.text)
     assert not at.dataframe and len(at.text) == 2  # readiness detail and error, no answer
@@ -178,9 +178,10 @@ def test_branding_is_exact_and_separate_from_evidence() -> None:
     at = _run(build_service({}))
     assert [t.value for t in at.title] == [TITLE]
     assert [s.value for s in at.subheader] == [SUBTITLE]
-    captions = " ".join(c.value for c in at.caption)
-    assert all(line in captions for line in ATTRIBUTION)
-    assert "endorse" not in captions.lower()
+    captions = [c.value for c in at.caption]
+    assert captions[0].startswith("FastAPI backend · Streamlit interface · API version ")
+    assert captions[-1] == "  \n".join(ATTRIBUTION)
+    assert "endorse" not in " ".join(captions).lower()
     assert len(at.divider) >= 1
     # The header context never claims live Azure AI execution.
     header = " ".join(m.value for m in at.markdown)
@@ -260,7 +261,7 @@ def test_app_uses_no_custom_html_scripts_or_credential_inputs() -> None:
 
 # -- LIVE-01 BYOK presentation (controlled provider substitutes, never real Azure) -----
 
-OFFLINE_MODE = "OFFLINE Demo"
+OFFLINE_MODE = "Offline Demo"
 LIVE_MODE = "LIVE Azure AI"
 SECRET_WIDGETS = {"live_search_query_key", "live_openai_api_key"}
 
@@ -358,9 +359,12 @@ def _in_order(node: object) -> Iterator[object]:
         yield from _in_order(child)
 
 
-def test_live_connection_guidance_and_click_only_submission(azure: FakeAzure) -> None:
+@pytest.mark.parametrize("section", ["Ask", "Agent", "Orchestration"])
+def test_live_connection_guidance_and_click_only_submission(
+    azure: FakeAzure, section: str,
+) -> None:
     with patch(PATCH, return_value=_client(_live_service(azure))):
-        at = _live_app().run()
+        at = _live_app(section).run()
     assert not at.exception, at.exception
     shown = [
         (n.type, n.value if n.type in ("subheader", "caption", "info") else n.label)
@@ -375,10 +379,9 @@ def test_live_connection_guidance_and_click_only_submission(azure: FakeAzure) ->
     assert shown[start + 3] == ("text_input", "Azure AI Search endpoint")
     assert [i.proto.title for i in at.info if i.value == CONNECT_GUIDANCE] == ["How to connect"]
     forms = {n.proto.form.form_id: n.proto.form for n in _in_order(at.main) if n.type == "form"}
-    # Enter in a LIVE field neither submits nor shows "Press Enter to submit form";
-    # Validate Connection stays the explicit submit button. Other forms are unchanged.
+    # Enter in a connection or question field neither submits nor shows the form hint.
     assert forms["live_connection_form"].enter_to_submit is False
-    assert forms["form_Ask"].enter_to_submit is True
+    assert forms[f"form_{section}"].enter_to_submit is False
     assert _button(at, "Validate Connection").label == "Validate Connection"
     masked = {t.key for t in at.text_input if t.proto.type == t.proto.PASSWORD}
     assert masked == SECRET_WIDGETS
@@ -480,10 +483,14 @@ def test_unconsented_reconfiguration_revokes_the_previous_grant(azure: FakeAzure
 def test_clear_and_end_revoke_server_side_and_drop_keys(azure: FakeAzure, action: str) -> None:
     service = _live_service(azure)
     with patch(PATCH, return_value=_client(service)):
-        at = _live_app().run()
+        at = _live_app("Orchestration").run()
         _validate(at)
         token = at.session_state["live_auth"]["token"]
         handle = at.session_state["live_handle"]
+        live_question = "What is the refund policy for a full refund?"
+        at.text_input(key="question_Orchestration").set_value(live_question)
+        _button(at, "Run").click().run()
+        assert at.text_input(key="question_Orchestration").value == live_question
         requests_before = len(azure.requests)
         at.button(key=action).click().run()
     assert not at.exception
@@ -497,10 +504,20 @@ def test_clear_and_end_revoke_server_side_and_drop_keys(azure: FakeAzure, action
     assert state["live_consent"] is False and state["live_cost_ack"] is False
     if action == "live_end":
         assert state["execution_mode"] == OFFLINE_MODE
+        assert state["section"] == "Knowledge"
+        assert _metric(at, "Indexed chunks") == "3"
+        assert not at.text_input
         assert (state["live_search_endpoint"] if "live_search_endpoint" in state else "") == ""
-        assert not [t for t in at.text_input if t.key and t.key.startswith("live_")]
+        with patch(PATCH, return_value=_client(service)):
+            at.get("button_group")[1].set_value("Orchestration").run()
+        assert not at.exception, at.exception
+        assert at.text_input(key="question_Orchestration").value == (
+            "How many days do customers have to request a refund?"
+        )
     else:
         assert state["execution_mode"] == LIVE_MODE and _button(at, "Run").disabled
+        assert state["section"] == "Orchestration"
+        assert at.text_input(key="question_Orchestration").value == live_question
 
 
 def test_switching_to_offline_ends_the_live_context(azure: FakeAzure) -> None:
@@ -512,6 +529,8 @@ def test_switching_to_offline_ends_the_live_context(azure: FakeAzure) -> None:
     assert "live_auth" not in at.session_state and "live_connection" not in at.session_state
     assert not [t for t in at.text_input if t.key and t.key.startswith("live_")]
     state = at.session_state
+    assert state["section"] == "Knowledge"
+    assert not at.text_input
     assert all((state[key] if key in state else "") == "" for key in SECRET_WIDGETS)
 
 
@@ -576,7 +595,7 @@ def test_live_mode_keeps_evaluation_offline_and_knowledge_read_only(azure: FakeA
         evaluation = _live_app("Evaluation").run()
         knowledge = _live_app("Knowledge").run()
     assert _metric(evaluation, "Cases") == "10" and _metric(evaluation, "Passed") == "8"
-    assert any("OFFLINE deterministic evidence" in m.value for m in evaluation.markdown)
+    assert any("Offline deterministic evidence" in m.value for m in evaluation.markdown)
     assert any(i.proto.title == "Read-only knowledge" for i in knowledge.info)
     assert not any(b.label == "Ingest Selected Samples" for b in knowledge.form_submit_button)
     assert azure.requests == []

@@ -74,12 +74,21 @@ from knowledge_rag.local import (
 )
 from knowledge_rag.models import Answer, Document
 from knowledge_rag.orchestration import OrchestrationRun, Orchestrator, classify_tool_failure
-from knowledge_rag.pipeline import NO_ANSWER_TEXT, PipelineConfig, RagPipeline
+from knowledge_rag.pipeline import NO_ANSWER_TEXT, SYSTEM_PROMPT, PipelineConfig, RagPipeline
 
 MODE_ENV_VAR = "KNOWLEDGE_RAG_MODE"
 PUBLIC_DEMO_ENV_VAR = "KNOWLEDGE_RAG_PUBLIC_DEMO"
 BYOK_ENV_VAR = "KNOWLEDGE_RAG_BYOK_ENABLED"
 LIVE_LABEL = "LIVE"
+LIVE_CITED_SYSTEM_PROMPT = (
+    f"{SYSTEM_PROMPT}\n"
+    "When asked to quote, copy the relevant source sentence verbatim and put its citation "
+    "after the sentence, outside any quotation marks. Include the citation even if the "
+    "question asks for only the quotation. Use a literal [n] marker with the number printed "
+    "for the supporting source in this prompt. A filename, URL, or footnote reference "
+    "does not satisfy the citation format. Use the exact no-answer reply above if the "
+    "sources do not support an answer with a valid citation."
+)
 MAX_DOCUMENTS_PER_INGEST = 10
 MAX_DOCUMENT_CHARS = 20_000
 MAX_SOURCE_CHARS = 100
@@ -544,7 +553,10 @@ class KnowledgeService:
         gateway = self._live(consent, cost_acknowledged)
         connection = LiveConnection.from_fields(**fields)
         answer, info = gateway.run(
-            session_handle, authorization, connection, lambda pipeline: pipeline.answer(question)
+            session_handle,
+            authorization,
+            connection,
+            lambda pipeline: pipeline.answer(question, system_prompt=LIVE_CITED_SYSTEM_PROMPT),
         )
         return self._answer_view(answer, LIVE_LABEL), info
 
@@ -565,7 +577,9 @@ class KnowledgeService:
             session_handle,
             authorization,
             connection,
-            lambda pipeline: build_rag_agent(pipeline).run(question),
+            lambda pipeline: build_rag_agent(
+                pipeline, answer_system_prompt=LIVE_CITED_SYSTEM_PROMPT
+            ).run(question),
         )
         return self._agent_view(run, LIVE_LABEL), info
 

@@ -303,7 +303,7 @@ def test_ui_labels_public_demo_and_answers_immediately() -> None:
     assert any(i.proto.title == "Public demo" and "not a live Azure AI model" in i.value
                for i in at.info)
     assert any("30 days" in t.value for t in at.text)
-    assert any("OFFLINE deterministic evidence" in m.value for m in at.markdown)
+    assert any("Offline deterministic evidence" in m.value for m in at.markdown)
 
 
 @pytest.mark.usefixtures("clear_streamlit_cache")

@@ -56,6 +56,7 @@ from knowledge_rag.orchestration import (
 )
 from knowledge_rag.pipeline import NO_ANSWER_TEXT, SYSTEM_PROMPT
 from knowledge_rag.service import (
+    LIVE_CITED_SYSTEM_PROMPT,
     SAMPLE_DOCUMENTS,
     _classify_live_tool_failure,
     build_offline_pipeline,
@@ -742,23 +743,60 @@ def _source_number(user_prompt: str, source: str) -> int:
     return numbers[0]
 
 
-def test_only_orchestration_receives_the_strict_generation_contract(azure: FakeAzure) -> None:
+def test_live_quote_request_uses_the_citation_prompt_for_ask_and_agent(azure: FakeAzure) -> None:
     assert ORCHESTRATION_SYSTEM_PROMPT.startswith(f"{SYSTEM_PROMPT}\n")
+    assert LIVE_CITED_SYSTEM_PROMPT.startswith(f"{SYSTEM_PROMPT}\n")
+    assert "Include the citation even if" in LIVE_CITED_SYSTEM_PROMPT
     service = build_service(ENABLED)
     service.live = azure.gateway()
     grant = service.live_validate(FIELDS, None, consent=True, cost_acknowledged=True)
-    args = (FIELDS, grant.session_handle, grant.authorization, QUESTION)
-    service.live_ask(*args, consent=True, cost_acknowledged=True)
-    service.live_agent(*args, consent=True, cost_acknowledged=True)
+    question = (
+        "According to the refund policy, quote the complete sentence that states how many "
+        "days customers have to request a full refund."
+    )
+    azure.chat_content = lambda prompt: (
+        f"{REFUND_SENTENCE} [{_source_number(prompt, 'refund_policy.md')}]"
+    )
+    args = (FIELDS, grant.session_handle, grant.authorization, question)
+    answer, _ = service.live_ask(*args, consent=True, cost_acknowledged=True)
+    agent, _ = service.live_agent(*args, consent=True, cost_acknowledged=True)
     orchestration, _ = service.live_orchestrate(*args, consent=True, cost_acknowledged=True)
+    assert answer.grounded
+    assert [(c.source, c.chunk_index) for c in answer.citations] == [("refund_policy.md", 0)]
+    assert agent.stop_reason == "final_answer" and agent.tool_calls == 1
+    assert agent.answer == answer
     assert orchestration.outcome == "verified_answer"
     assert [c["system"] for c in azure.chats] == [
-        PROBE_SYSTEM_PROMPT, SYSTEM_PROMPT, SYSTEM_PROMPT, ORCHESTRATION_SYSTEM_PROMPT,
+        PROBE_SYSTEM_PROMPT,
+        LIVE_CITED_SYSTEM_PROMPT,
+        LIVE_CITED_SYSTEM_PROMPT,
+        ORCHESTRATION_SYSTEM_PROMPT,
     ]
     assert [c["max_tokens"] for c in azure.chats] == [16, 500, 500, 500]
+    assert azure.count("/embeddings") == azure.count("/docs/search") == 5
     # Same question, same retrieval: the numbered source context is unchanged.
     assert azure.chats[1]["user"] == azure.chats[2]["user"] == azure.chats[3]["user"]
     assert azure.chats[3]["user"].startswith("Sources:\n\n[1] source=")
+
+
+@pytest.mark.parametrize("reply", [REFUND_SENTENCE, f"{REFUND_SENTENCE} [999]"])
+def test_live_ask_and_agent_still_withhold_answers_with_invalid_citations(
+    azure: FakeAzure, reply: str,
+) -> None:
+    service = build_service(ENABLED)
+    service.live = azure.gateway()
+    grant = service.live_validate(FIELDS, None, consent=True, cost_acknowledged=True)
+    azure.chat_content = reply
+    args = (FIELDS, grant.session_handle, grant.authorization, QUESTION)
+    with pytest.raises(CitationError):
+        service.live_ask(*args, consent=True, cost_acknowledged=True)
+    agent, _ = service.live_agent(*args, consent=True, cost_acknowledged=True)
+    assert agent.stop_reason == "tool_error" and agent.tool_calls == 1
+    assert agent.answer is None
+    assert [c["system"] for c in azure.chats] == [
+        PROBE_SYSTEM_PROMPT, LIVE_CITED_SYSTEM_PROMPT, LIVE_CITED_SYSTEM_PROMPT,
+    ]
+    assert azure.count("/embeddings") == azure.count("/docs/search") == 3
 
 
 @pytest.mark.parametrize(
