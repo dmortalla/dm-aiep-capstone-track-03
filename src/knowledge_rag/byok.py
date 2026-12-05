@@ -1087,6 +1087,183 @@ class LiveAuthority:
             )
 
 
+# -- per-caller public admission (UI boundary) -------------------------------------------
+#
+# The API sees only the Streamlit container, so per-caller fairness is enforced in the
+# Streamlit server, the only tier that receives ingress metadata. Azure Container Apps
+# ingress appends the address it observed to X-Forwarded-For. Microsoft documents that
+# only the rightmost value is provided by the platform; every earlier value is
+# client-controlled. Only that rightmost value is used. It identifies a network address,
+# not a person: visitors behind one NAT share a budget, and a distributed client is limited
+# only by the process-wide LIVE and API limits, which remain in force.
+
+UNIDENTIFIED_CALLER = "unidentified"
+_CALLER_MESSAGES = {
+    "caller_rate_limited": "Too many requests from your network address. Try again shortly.",
+    "caller_busy": "A LIVE request from your network address is still running. Try again "
+    "shortly.",
+    "caller_capacity": "The demo is handling too many visitors. Try again later.",
+}
+
+
+class CallerLimitError(RagError):
+    """A per-caller request limit was reached. Fixed code and message, no caller data."""
+
+    def __init__(self, code: str, retry_after: int = 10) -> None:
+        """Create the error for one of the fixed per-caller codes."""
+        self.code = code if code in _CALLER_MESSAGES else "caller_rate_limited"
+        self.public_message = _CALLER_MESSAGES[self.code]
+        self.retry_after = max(1, int(retry_after))
+        super().__init__(self.public_message)
+
+
+def caller_network(forwarded_for: object) -> str:
+    """Return the ingress-observed caller network from X-Forwarded-For values.
+
+    Only the rightmost entry of the last header value is read: Azure Container Apps
+    ingress appends it, and every earlier entry is client-controlled. IPv4 (including
+    IPv4-mapped IPv6) is kept as one address; IPv6 is grouped by /64, the smallest
+    prefix a single client normally controls. Anything missing or malformed maps to
+    one shared :data:`UNIDENTIFIED_CALLER` bucket, so it can never mint fresh budgets.
+    """
+    if not isinstance(forwarded_for, list | tuple) or not forwarded_for:
+        return UNIDENTIFIED_CALLER
+    last = forwarded_for[-1]
+    if not isinstance(last, str):
+        return UNIDENTIFIED_CALLER
+    text = last[last.rfind(",") + 1:].strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    if not text or len(text) > 45 or "%" in text:
+        return UNIDENTIFIED_CALLER
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return UNIDENTIFIED_CALLER
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if address.is_loopback or address.is_unspecified or address.is_multicast:
+        return UNIDENTIFIED_CALLER
+    if isinstance(address, ipaddress.IPv6Address):
+        return str(ipaddress.IPv6Network((address, 64), strict=False))
+    return str(address)
+
+
+@dataclass(frozen=True, slots=True)
+class CallerBudget:
+    """At most ``limit`` admissions per caller per rolling ``window_seconds``."""
+
+    limit: int
+    window_seconds: float
+
+
+class CallerThrottle:
+    """Bounded, thread-safe per-caller rate and in-flight limits.
+
+    Callers are stored only as HMAC digests under a random process-local key, never
+    as raw addresses. At most ``max_callers`` callers are tracked. When full, expired
+    callers are pruned; if none can be pruned, new callers are refused (fail closed)
+    and no active caller is evicted, so rotating addresses cannot reset a budget.
+    """
+
+    def __init__(
+        self,
+        budgets: tuple[CallerBudget, ...],
+        *,
+        max_callers: int = 2048,
+        max_in_flight: int | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Create the throttle."""
+        if not budgets or any(b.limit < 1 or b.window_seconds <= 0 for b in budgets):
+            raise ValueError("At least one positive caller budget is required")
+        self._budgets = budgets
+        self._horizon = max(b.window_seconds for b in budgets)
+        self._max_callers = max_callers
+        self._max_in_flight = max_in_flight
+        self._clock = clock
+        self._key = secrets.token_bytes(32)
+        self._lock = threading.Lock()
+        self._calls: dict[bytes, deque[float]] = {}
+        self._in_flight: dict[bytes, int] = {}
+
+    def __repr__(self) -> str:
+        """Describe the throttle without caller data."""
+        return f"CallerThrottle(callers={len(self._calls)})"
+
+    def __len__(self) -> int:
+        """Return the number of tracked callers."""
+        return len(self._calls)
+
+    def _digest(self, network: str) -> bytes:
+        return hmac.new(self._key, network.encode("utf-8"), hashlib.sha256).digest()[:16]
+
+    def _prune(self, now: float) -> None:
+        expired = [
+            digest for digest, calls in self._calls.items()
+            if digest not in self._in_flight and now - calls[-1] >= self._horizon
+        ]
+        for digest in expired:
+            del self._calls[digest]
+
+    def admit(self, network: str) -> None:
+        """Count one request for ``network`` against every budget, or refuse it.
+
+        Raises:
+            CallerLimitError: ``caller_rate_limited`` or ``caller_capacity``.
+        """
+        digest = self._digest(network)
+        with self._lock:
+            self._admit(digest)
+
+    def _admit(self, digest: bytes) -> None:
+        """Count a request while holding the throttle lock."""
+        now = self._clock()
+        calls = self._calls.get(digest)
+        if calls is None:
+            if len(self._calls) >= self._max_callers:
+                self._prune(now)
+            if len(self._calls) >= self._max_callers:
+                raise CallerLimitError("caller_capacity", retry_after=60)
+            calls = self._calls[digest] = deque()
+        while calls and now - calls[0] >= self._horizon:
+            calls.popleft()
+        for budget in self._budgets:
+            recent = [t for t in calls if now - t < budget.window_seconds]
+            if len(recent) >= budget.limit:
+                wait = budget.window_seconds - (now - recent[0])
+                raise CallerLimitError("caller_rate_limited", retry_after=int(wait) + 1)
+        calls.append(now)
+
+    @contextmanager
+    def in_flight(self, network: str) -> Iterator[None]:
+        """Admit the request and hold an in-flight slot for the duration of the block.
+
+        Raises:
+            CallerLimitError: the caller is busy or a budget or capacity is exhausted.
+        """
+        if self._max_in_flight is None:
+            self.admit(network)
+            yield
+            return
+        digest = self._digest(network)
+        with self._lock:
+            held = self._in_flight.get(digest, 0)
+            if held >= self._max_in_flight:
+                raise CallerLimitError("caller_busy", retry_after=5)
+            self._admit(digest)
+            self._in_flight[digest] = held + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                left = self._in_flight[digest] - 1
+                if left:
+                    self._in_flight[digest] = left
+                else:
+                    del self._in_flight[digest]
+
+
 @dataclass(frozen=True, slots=True)
 class LiveGrant:
     """The result of a successful validation."""

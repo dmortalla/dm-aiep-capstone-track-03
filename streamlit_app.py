@@ -7,6 +7,11 @@ untrusted, so it is rendered as plain text or table cells, never as Markdown
 or HTML. Branding and labels are fixed strings; styling comes only from the
 theme in ``.streamlit/config.toml`` (no custom CSS, HTML or JavaScript).
 
+In the public demo every action also passes per-caller budgets keyed by the address
+that Azure Container Apps ingress appends to X-Forwarded-For (the rightmost entry
+only), and each caller may have one LIVE call in flight. That address is a network,
+not an authenticated visitor.
+
 LIVE BYOK (LIVE-01) appears only when the backend reports ``byok_enabled``.
 The user's Azure connection, keys included, lives only in this browser
 session's ``st.session_state``. It is never cached, shown, logged or placed in
@@ -21,10 +26,15 @@ Run: ``streamlit run streamlit_app.py``, with the backend at
 """
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from threading import Lock
+from typing import Any
 
 import streamlit as st
 
 from knowledge_rag.api_client import ApiClient, BackendError
+from knowledge_rag.byok import CallerBudget, CallerLimitError, CallerThrottle, caller_network
 
 APP_TITLE = "Agentic Knowledge Intelligence System"
 APP_SUBTITLE = "AI Search Using Retrieval Augmented Generation on Microsoft Azure"
@@ -64,6 +74,13 @@ LIVE_FIELDS = (
 DEFAULT_VECTOR_FIELD = "content_vector"
 LIVE_AUTH_CODES = {"authorization_invalid", "authorization_expired", "session_expired"}
 LIVE_IDLE_SECONDS = 900
+# Per-caller budgets for the public demo, keyed by the ingress-observed network address
+# (see knowledge_rag.byok.caller_network). They sit under the per-session limit and the
+# process-wide API and LIVE limits, which all stay in force.
+CALLER_ACTION_BUDGETS = (CallerBudget(40, 60.0),)
+CALLER_LIVE_BUDGETS = (CallerBudget(10, 60.0), CallerBudget(60, 3600.0))
+CALLER_LIVE_IN_FLIGHT = 1
+PUBLIC_STATUS_TTL = 10.0
 LIVE_CONNECT_GUIDANCE = (
     "Complete all required configuration fields, enter your Azure credentials, and check "
     "both consent boxes before clicking Validate Connection."
@@ -81,6 +98,56 @@ def get_client() -> ApiClient:
     return ApiClient.from_env()
 
 
+class PublicStatusCache:
+    """Share one ready public status across sessions, with a serialized refresh."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._status: dict[str, Any] | None = None
+        self._expires_at = 0.0
+
+    def read(self, client: ApiClient) -> dict[str, Any]:
+        """Read backend status. Cache only a ready public response."""
+        with self._lock:
+            if self._status is not None and time.monotonic() < self._expires_at:
+                return self._status
+            status = client.status()
+            if status.get("public_demo") and status["ready"]:
+                self._status = status
+                self._expires_at = time.monotonic() + PUBLIC_STATUS_TTL
+            return status
+
+
+@st.cache_resource
+def get_status_cache() -> PublicStatusCache:
+    """Return the process-wide cache of credential-free backend status."""
+    return PublicStatusCache()
+
+
+@st.cache_resource
+def get_caller_throttles() -> tuple[CallerThrottle, CallerThrottle]:
+    """Return the process-wide per-caller throttles: all actions, and LIVE operations."""
+    return (
+        CallerThrottle(CALLER_ACTION_BUDGETS),
+        CallerThrottle(CALLER_LIVE_BUDGETS, max_in_flight=CALLER_LIVE_IN_FLIGHT),
+    )
+
+
+def current_caller() -> str:
+    """Return the caller's network from the ingress-appended X-Forwarded-For entry only."""
+    return caller_network(st.context.headers.get_all("X-Forwarded-For"))
+
+
+@contextmanager
+def live_in_flight(public_demo: bool) -> Iterator[None]:
+    """Hold the caller's single LIVE in-flight slot for one backend LIVE call."""
+    if not public_demo:
+        yield
+        return
+    with get_caller_throttles()[1].in_flight(current_caller()):
+        yield
+
+
 def show_backend_error(error: BackendError) -> None:
     """Render a sanitized backend error."""
     st.error("The backend could not complete the request.", title="Backend error")
@@ -88,13 +155,19 @@ def show_backend_error(error: BackendError) -> None:
 
 
 def allow_action(public_demo: bool) -> bool:
-    """Share a 12-action, 60-second limit across the public session's controls."""
+    """Apply the public session limit and per-caller action budget."""
     if not public_demo:
         return True
     now = time.monotonic()
     actions = [when for when in st.session_state.get("public_actions", []) if now - when < 60]
     if len(actions) >= 12:
         st.warning("Too many requests in this session. Try again shortly.")
+        return False
+    try:
+        action_throttle, _ = get_caller_throttles()
+        action_throttle.admit(current_caller())
+    except CallerLimitError as exc:
+        st.warning(exc.public_message)
         return False
     st.session_state["public_actions"] = [*actions, now]
     return True
@@ -205,9 +278,14 @@ def live_panel(public_demo: bool) -> object:
         st.subheader("LIVE Azure AI connection", anchor=False)
         st.caption(
             "Use your own Azure AI Search index (read-only, with a query key) and Azure "
-            "OpenAI deployments. Keys stay in this session's server memory, are sent only to "
-            "the approved Azure endpoints and are never displayed. Validating again revokes "
-            "the previous authorization."
+            "OpenAI deployments. Your keys authorize calls to those resources, and the Azure "
+            "account that owns them is charged. Keys are held temporarily in this session's "
+            "server-side memory, masked in the form and sent to the approved Azure "
+            "endpoints. Validating again revokes the previous authorization. Clear "
+            "Credentials and End LIVE Session clear the keys from this session and request "
+            "revocation of its app authorization. The app reports if revocation could not "
+            "be confirmed. End LIVE Session returns you to OFFLINE. A request already "
+            "running may still finish. Erasure of memory cannot be guaranteed."
         )
         st.info(LIVE_CONNECT_GUIDANCE, title="How to connect")
         # Submission happens only through Validate Connection (click, or Enter/Space on
@@ -227,8 +305,8 @@ def live_panel(public_demo: bool) -> object:
                 key="live_consent",
             )
             st.checkbox(
-                "I understand my Azure subscription is charged for these calls, "
-                "including validation.",
+                "I understand the Azure account that owns these resources is charged for "
+                "these calls, including validation.",
                 key="live_cost_ack",
             )
             submitted = st.form_submit_button(
@@ -307,7 +385,11 @@ def live_validate(public_demo: bool) -> None:
     if not allow_action(public_demo):
         return
     try:
-        grant = get_client().live_validate(fields, st.session_state.get("live_handle"))
+        with live_in_flight(public_demo):
+            grant = get_client().live_validate(fields, st.session_state.get("live_handle"))
+    except CallerLimitError as exc:
+        st.warning(exc.public_message)
+        return
     except BackendError as exc:
         if exc.code == "session_expired":
             st.session_state.pop("live_handle", None)
@@ -328,16 +410,17 @@ def live_validate(public_demo: bool) -> None:
     st.success("Connection validated. LIVE runs are enabled.", title="LIVE connection validated")
 
 
-def live_call(operation: str, question: str) -> dict:
+def live_call(operation: str, question: str, public_demo: bool) -> dict:
     """Run one authorized LIVE operation through the backend."""
     auth = st.session_state["live_auth"]
     method = {"ask": client.live_ask, "agent": client.live_agent,
               "orchestrate": client.live_orchestrate}[operation]
     try:
-        result = method(
-            st.session_state["live_connection"], st.session_state["live_handle"],
-            auth["token"], question,
-        )
+        with live_in_flight(public_demo):
+            result = method(
+                st.session_state["live_connection"], st.session_state["live_handle"],
+                auth["token"], question,
+            )
     except BackendError as exc:
         if exc.code in LIVE_AUTH_CODES:
             st.session_state.pop("live_auth", None)
@@ -389,13 +472,7 @@ st.divider()
 
 try:
     client = get_client()
-    cached_status = st.session_state.get("public_status")
-    if cached_status is not None and time.monotonic() - cached_status[0] < 10:
-        status = cached_status[1]
-    else:
-        status = client.status()
-        if status.get("public_demo") and status["ready"]:
-            st.session_state["public_status"] = (time.monotonic(), status)
+    status = get_status_cache().read(client)
 except BackendError as exc:
     if "live_auth" in st.session_state or "live_connection" in st.session_state:
         live_clear_state(keep_endpoints=False)
@@ -549,11 +626,12 @@ elif section in ("Ask", "Agent", "Orchestration"):
             "Run", icon=":material/play_arrow:", disabled=live_mode and not live_ready
         )
     # live_panel() already applied expiry earlier in this same run, before any LIVE action.
-    if run and allow_action(status.get("public_demo", False)):
+    public_demo = bool(status.get("public_demo", False))
+    if run and allow_action(public_demo):
         try:
             if live_mode:
                 operation = {"Ask": "ask", "Agent": "agent", "Orchestration": "orchestrate"}
-                result = live_call(operation[section], question)
+                result = live_call(operation[section], question, public_demo)
                 st.text(resources_line(st.session_state["live_auth"]["resources"]))
             elif section == "Ask":
                 result = client.ask(question)
@@ -623,6 +701,8 @@ elif section in ("Ask", "Agent", "Orchestration"):
                     st.warning(withheld, title="Answer withheld")
                     if result.get("retrieval_failure"):
                         st.text(f"Retrieval failure: {result['retrieval_failure']}")
+        except CallerLimitError as exc:
+            st.warning(exc.public_message)
         except BackendError as exc:
             show_backend_error(exc)
 

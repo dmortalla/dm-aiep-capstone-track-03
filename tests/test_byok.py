@@ -1572,3 +1572,169 @@ def test_offline_contract_is_unchanged_with_byok_enabled(azure: FakeAzure) -> No
     body = client.post("/api/v1/ask", json={"question": QUESTION}).json()
     assert body["mode"] == "OFFLINE" and body["citations"][0]["source"] == "refund_policy.md"
     assert azure.requests == []
+
+
+# -- Step 53: per-caller public admission (UI boundary) -----------------------------------
+
+
+def test_caller_network_uses_only_the_ingress_appended_rightmost_entry() -> None:
+    real = "198.51.100.23"
+    assert byok.caller_network([real]) == real
+    # Client-supplied entries precede the ingress entry and are ignored, however varied.
+    for spoof in ("1.2.3.4", "10.0.0.1, 8.8.8.8", "garbage", "", "::1", "x" * 9000):
+        assert byok.caller_network([f"{spoof}, {real}"]) == real
+    # A repeated header: the ingress entry is the last entry of the last value.
+    assert byok.caller_network(["203.0.113.9", f"7.7.7.7,{real}"]) == real
+
+
+@pytest.mark.parametrize(
+    "values",
+    [None, [], "198.51.100.23", [""], ["1.2.3.4, "], ["not-an-ip"], ["1.2.3.4:443"],
+     ["fe80::1%eth0"], [123], ["1.2.3.4, " + "9" * 9000], ["::ffff:127.0.0.1"],
+     ["::1"], ["::"], ["ff02::1"], ["198.51.100.23", "malformed"]],
+)
+def test_caller_network_maps_missing_or_malformed_to_one_shared_bucket(values: object) -> None:
+    assert byok.caller_network(values) == byok.UNIDENTIFIED_CALLER
+
+
+def test_caller_network_groups_ipv6_by_64_and_unmaps_ipv4() -> None:
+    a = byok.caller_network(["2001:4860:1:2:aaaa::1"])
+    b = byok.caller_network(["[2001:4860:1:2:bbbb::9]"])
+    assert a == b == "2001:4860:1:2::/64"
+    assert byok.caller_network(["2001:4860:1:3::1"]) != a
+    assert byok.caller_network(["::ffff:198.51.100.23"]) == "198.51.100.23"
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_caller_throttle_enforces_every_budget_per_caller() -> None:
+    clock = _Clock()
+    throttle = byok.CallerThrottle(
+        (byok.CallerBudget(3, 60.0), byok.CallerBudget(5, 3600.0)), clock=clock
+    )
+    for _ in range(3):
+        throttle.admit("198.51.100.23")
+    with pytest.raises(byok.CallerLimitError) as minute:
+        throttle.admit("198.51.100.23")
+    assert minute.value.code == "caller_rate_limited" and 1 <= minute.value.retry_after <= 61
+    throttle.admit("203.0.113.9")  # another caller has its own budget
+    clock.now += 60
+    throttle.admit("198.51.100.23")
+    throttle.admit("198.51.100.23")
+    with pytest.raises(byok.CallerLimitError):  # hourly budget (5) now binds
+        throttle.admit("198.51.100.23")
+    clock.now += 3600
+    throttle.admit("198.51.100.23")
+
+
+def test_rotating_spoofed_entries_cannot_mint_fresh_budgets() -> None:
+    throttle = byok.CallerThrottle((byok.CallerBudget(2, 60.0),))
+    real = "198.51.100.23"
+    throttle.admit(byok.caller_network([f"1.1.1.1, {real}"]))
+    throttle.admit(byok.caller_network([f"2.2.2.2, {real}"]))
+    with pytest.raises(byok.CallerLimitError):
+        throttle.admit(byok.caller_network([f"3.3.3.3, {real}"]))
+    assert len(throttle) == 1
+
+
+def test_caller_throttle_state_is_bounded_fails_closed_and_stores_no_addresses() -> None:
+    clock = _Clock()
+    throttle = byok.CallerThrottle((byok.CallerBudget(1, 60.0),), max_callers=3, clock=clock)
+    for n in range(3):
+        throttle.admit(f"198.51.100.{n}")
+    with pytest.raises(byok.CallerLimitError) as full:
+        throttle.admit("198.51.100.99")
+    assert full.value.code == "caller_capacity" and len(throttle) == 3
+    with pytest.raises(byok.CallerLimitError):  # active callers are never evicted
+        throttle.admit("198.51.100.0")
+    clock.now += 60
+    throttle.admit("198.51.100.99")  # expired callers are pruned when full
+    assert len(throttle) == 1
+    stored = repr(throttle) + repr(list(throttle._calls))
+    assert "198.51.100" not in stored
+    assert all(isinstance(k, bytes) and len(k) == 16 for k in throttle._calls)
+    # Distinct processes key the same address differently (random HMAC key).
+    other = byok.CallerThrottle((byok.CallerBudget(1, 60.0),))
+    other.admit("198.51.100.99")
+    assert set(other._calls).isdisjoint(throttle._calls)
+
+
+def test_caller_errors_are_fixed_and_contain_no_caller_data() -> None:
+    for code in ("caller_rate_limited", "caller_busy", "caller_capacity", "unknown"):
+        error = byok.CallerLimitError(code)
+        assert error.code in {"caller_rate_limited", "caller_busy", "caller_capacity"}
+        assert "198.51" not in error.public_message and str(error) == error.public_message
+
+
+def test_caller_in_flight_slot_is_exclusive_and_always_released() -> None:
+    throttle = byok.CallerThrottle((byok.CallerBudget(10, 60.0),), max_in_flight=1)
+    with throttle.in_flight("198.51.100.23"):
+        with pytest.raises(byok.CallerLimitError) as busy:
+            with throttle.in_flight("198.51.100.23"):
+                pass
+        assert busy.value.code == "caller_busy"
+        with throttle.in_flight("203.0.113.9"):  # other callers are unaffected
+            pass
+    with pytest.raises(RuntimeError):
+        with throttle.in_flight("198.51.100.23"):
+            raise RuntimeError("provider failure")
+    with throttle.in_flight("198.51.100.23"):  # released on the error path
+        pass
+    assert throttle._in_flight == {}
+    unlimited = byok.CallerThrottle((byok.CallerBudget(2, 60.0),))
+    with unlimited.in_flight("x"), unlimited.in_flight("x"):
+        pass
+
+
+def test_caller_in_flight_is_counted_and_retained_until_release() -> None:
+    clock = _Clock()
+    throttle = byok.CallerThrottle(
+        (byok.CallerBudget(2, 60.0),), max_callers=1, max_in_flight=1, clock=clock,
+    )
+    caller = "198.51.100.23"
+    with throttle.in_flight(caller):
+        with pytest.raises(byok.CallerLimitError) as busy, throttle.in_flight(caller):
+            pytest.fail("A busy caller received a slot")
+        assert busy.value.code == "caller_busy"
+    with pytest.raises(RuntimeError), throttle.in_flight(caller):
+        raise RuntimeError("provider failure")
+    with pytest.raises(byok.CallerLimitError) as limited, throttle.in_flight(caller):
+        pytest.fail("The caller exceeded its budget")
+    assert limited.value.code == "caller_rate_limited"
+    clock.now += 60
+    with throttle.in_flight(caller):
+        clock.now += 60
+        with pytest.raises(byok.CallerLimitError) as full, throttle.in_flight("203.0.113.9"):
+            pytest.fail("A caller with an active slot was evicted")
+        assert full.value.code == "caller_capacity"
+    with throttle.in_flight("203.0.113.9"):
+        assert len(throttle) == 1
+
+
+def test_caller_admission_is_safe_under_concurrency() -> None:
+    throttle = byok.CallerThrottle((byok.CallerBudget(10, 60.0),))
+    barrier = threading.Barrier(40)
+
+    def attempt(_: int) -> bool:
+        barrier.wait()
+        try:
+            throttle.admit("198.51.100.23")
+        except byok.CallerLimitError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=40) as pool:
+        results = list(pool.map(attempt, range(40)))
+    assert results.count(True) == 10
+
+
+def test_caller_throttle_rejects_invalid_budgets() -> None:
+    for budgets in ((), (byok.CallerBudget(0, 60.0),), (byok.CallerBudget(1, 0.0),)):
+        with pytest.raises(ValueError):
+            byok.CallerThrottle(budgets)

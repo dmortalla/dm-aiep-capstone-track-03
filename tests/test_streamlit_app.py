@@ -245,7 +245,15 @@ def test_app_uses_no_custom_html_scripts_or_credential_inputs() -> None:
     for forbidden in ("unsafe_allow_html", "st.html", "components", "<style", "<script",
                       "javascript", "st.secrets", "query_params", "cache_data"):
         assert forbidden not in source, forbidden
-    assert source.count("@st.cache_resource") == 1  # only the shared, secret-free client
+    # Only the secret-free client, public status and HMAC-keyed throttles are shared.
+    assert source.count("@st.cache_resource") == 3
+    cached = {
+        node.name
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.FunctionDef)
+        and any(ast.unparse(d) == "st.cache_resource" for d in node.decorator_list)
+    }
+    assert cached == {"get_client", "get_status_cache", "get_caller_throttles"}
     at = _run(build_service({}))
     assert not [t for t in at.text_input if t.proto.type == t.proto.PASSWORD]
     assert len(at.text_input) == 0  # the default Knowledge view has no text inputs at all
@@ -624,3 +632,153 @@ def test_theme_uses_the_approved_palette_without_external_fonts() -> None:
     assert config["server"]["enableStaticServing"] is False
     assert config["server"]["enableAgentApi"] is False
     assert config["client"]["toolbarMode"] == "viewer"
+
+
+# -- Step 53: public dual-mode disclosure and per-caller limits ----------------------------
+
+CALLER = "knowledge_rag.byok.caller_network"
+
+
+def _public_live_service(azure: FakeAzure) -> KnowledgeService:
+    """The hosted configuration: OFFLINE public demo with BYOK enabled."""
+    service = build_service(
+        {"KNOWLEDGE_RAG_PUBLIC_DEMO": "true", "KNOWLEDGE_RAG_BYOK_ENABLED": "true"}
+    )
+    service.live = azure.gateway(LiveLimits())
+    return service
+
+
+def test_live_disclosure_states_billing_custody_revocation_and_limits(azure: FakeAzure) -> None:
+    with patch(PATCH, return_value=_client(_public_live_service(azure))):
+        at = _live_app().run()
+    assert not at.exception, at.exception
+    intro = next(c.value for c in at.caption if c.value.startswith("Use your own Azure AI"))
+    for phrase in (
+        "Your keys authorize calls to those resources",
+        "the Azure account that owns them is charged",
+        "held temporarily in this session's server-side memory",
+        "masked in the form",
+        "Clear Credentials and End LIVE Session clear the keys from this session",
+        "request revocation of its app authorization",
+        "if revocation could not be confirmed",
+        "End LIVE Session returns you to OFFLINE",
+        "A request already running may still finish",
+        "Erasure of memory cannot be guaranteed",
+    ):
+        assert phrase in intro, phrase
+    assert "never" not in intro  # no stronger guarantees
+    labels = [c.label for c in at.checkbox]
+    assert labels == [
+        "I authorize this app to call my Azure resources with the keys above.",
+        "I understand the Azure account that owns these resources is charged for these "
+        "calls, including validation.",
+    ]
+    assert not any(c.value for c in at.checkbox) and _button(at, "Run").disabled
+
+
+def test_hosted_configuration_keeps_full_live_and_offline_workflows(azure: FakeAzure) -> None:
+    service = _public_live_service(azure)
+    with patch(PATCH, return_value=_client(service)), patch(CALLER, return_value="198.51.100.7"):
+        at = _live_app().run()
+        _validate(at)
+        assert _metric(at, "LIVE connection") == "Validated"
+        for section, check in [
+            ("Ask", lambda a: any("30 days" in t.value for t in a.text)),
+            ("Agent", lambda a: _metric(a, "Stop reason") == "final_answer"),
+            ("Orchestration", lambda a: _metric(a, "Outcome") == "verified_answer"),
+        ]:
+            at.session_state["section"] = section
+            at.run()
+            _button(at, "Run").click().run()
+            assert not at.exception and check(at), section
+            assert not at.warning, section
+        assert list(at.dataframe[1].value["source"]) == ["refund_policy.md"]
+        at.button(key="live_end").click().run()
+        assert at.session_state["execution_mode"] == OFFLINE_MODE
+        offline = _run(service, "Ask", submit=True)
+    assert any("30 days" in t.value for t in offline.text)
+    assert _metric(at, "Indexed chunks") == "3"
+
+
+def test_per_caller_live_budget_spans_sessions_and_spares_other_callers(
+    azure: FakeAzure,
+) -> None:
+    who = {"network": "198.51.100.7"}
+    service = _public_live_service(azure)
+    with (
+        patch(PATCH, return_value=_client(service)),
+        patch(CALLER, side_effect=lambda _values: who["network"]),
+    ):
+        first = _live_app().run()
+        _validate(first)  # 1 LIVE operation
+        for _ in range(9):  # 10 in total: the per-caller minute budget
+            _button(first, "Run").click().run()
+            assert not first.exception and not first.warning
+        requests_before = len(azure.requests)
+        # A fresh browser session (new session ID) from the same network is still limited.
+        second = _live_app().run()
+        _validate(second)
+        assert "live_auth" not in second.session_state
+        assert any("Too many requests from your network address" in w.value
+                   for w in second.warning)
+        assert len(azure.requests) == requests_before  # refused before any provider call
+        first.button(key="live_clear").click().run()
+        assert "live_auth" not in first.session_state
+        assert "live_connection" not in first.session_state
+        assert any("authorization was revoked" in info.value for info in first.info)
+        first.button(key="live_end").click().run()
+        assert first.session_state["execution_mode"] == OFFLINE_MODE
+        # OFFLINE actions from that network keep their separate, larger budget.
+        offline = _run(service, "Ask", submit=True)
+        assert any("30 days" in t.value for t in offline.text)
+        # Another network is unaffected.
+        who["network"] = "203.0.113.9"
+        third = _live_app().run()
+        _validate(third)
+        assert _metric(third, "LIVE connection") == "Validated"
+    rendered = _rendered(second) + _rendered(third)
+    assert "198.51.100" not in rendered and "203.0.113" not in rendered
+
+
+def test_per_caller_action_budget_spans_sessions() -> None:
+    service = build_service({"KNOWLEDGE_RAG_PUBLIC_DEMO": "true"})
+    client = _client(service)
+    with (
+        patch(PATCH, return_value=client),
+        patch(CALLER, return_value="198.51.100.7"),
+        patch.object(client, "ask", wraps=client.ask) as ask,
+    ):
+        sessions = []
+        for _ in range(4):  # 4 sessions x 10 actions = the 40-action caller budget
+            at = AppTest.from_file(APP, default_timeout=TIMEOUT)
+            at.session_state["section"] = "Ask"
+            at.run()
+            for _ in range(10):
+                at.form_submit_button[0].click().run()
+            sessions.append(at)
+        assert ask.call_count == 40
+        extra = AppTest.from_file(APP, default_timeout=TIMEOUT)
+        extra.session_state["section"] = "Ask"
+        extra.run()
+        extra.form_submit_button[0].click().run()
+    assert not extra.exception and ask.call_count == 40
+    assert any("Too many requests from your network address" in w.value for w in extra.warning)
+
+
+def test_caller_identity_comes_only_from_ingress_forwarded_for() -> None:
+    source = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+    assert 'caller_network(st.context.headers.get_all("X-Forwarded-For"))' in source
+    for untrusted in ("ip_address", "X-Real-IP", "remote_ip", "session_id"):
+        assert untrusted not in source, untrusted
+
+
+def test_new_public_sessions_share_status_reads() -> None:
+    client = _client(build_service({"KNOWLEDGE_RAG_PUBLIC_DEMO": "true"}))
+    with (
+        patch(PATCH, return_value=client),
+        patch.object(client, "status", wraps=client.status) as status,
+    ):
+        for _ in range(3):
+            at = AppTest.from_file(APP, default_timeout=TIMEOUT).run()
+            assert not at.exception and _metric(at, "Ready") == "Yes"
+        assert status.call_count == 1

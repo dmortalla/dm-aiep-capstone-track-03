@@ -12,14 +12,54 @@ deployment of the earlier build. Public activation remains pending. This documen
 The deployment procedure is in [DEPLOYMENT.md](DEPLOYMENT.md). Milestone and evidence
 status is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-## Public activation invariant
+## Public activation acceptance contract
 
-The anonymous public surface is the **deterministic OFFLINE demonstration only**.
-DEPLOYMENT.md Step 6 refuses to remove the owner-only ingress rule unless the API
-revision runs OFFLINE with `KNOWLEDGE_RAG_PUBLIC_DEMO=true` and
-`KNOWLEDGE_RAG_BYOK_ENABLED` is absent. Accepted actual local LIVE results do not
-authorize public LIVE BYOK. Changing this boundary needs a separate architectural
-decision and human authorization.
+The approved final architecture is **dual-mode**: the deterministic OFFLINE demonstration
+is the default, and LIVE Azure AI is an explicit, visitor-funded bring-your-own-key
+(BYOK) opt-in. Neither mode may be removed to make public activation easier. This
+contract replaces the earlier rule that public activation required the BYOK flag to be
+absent (Step 53). DEPLOYMENT.md Step 6 enforces the deployment-checkable conditions
+before it removes the owner-only ingress rule. Every condition must hold:
+
+1. **Both modes preserved.** The API runs `KNOWLEDGE_RAG_MODE=offline` with
+   `KNOWLEDGE_RAG_PUBLIC_DEMO=true` and `KNOWLEDGE_RAG_BYOK_ENABLED=true`, and nothing else.
+2. **Explicit LIVE opt-in and consent.** OFFLINE is the default. LIVE needs both the
+   execution consent and the cost acknowledgement, which the API schema and service enforce.
+3. **No owner credentials or owner-funded provider access.** No `AZURE_*` variable, no
+   secret other than `ghcr-pull-token`, and no managed identity. BYOK never reads the
+   environment and never falls back to owner credentials.
+4. **Effective server-side request limits.** The deployed image is the independently
+   accepted digest that carries all of these limits:
+   - the per-session limits;
+   - the per-caller limits ("Per-caller limits", below);
+   - the process-wide API limit;
+   - the LIVE concurrency, rate and session limits.
+5. **Endpoint validation and network protections.** The approved Azure host families,
+   the pinned transport, public-address DNS checks and read-only Search operations.
+6. **Credential isolation and revocation.** Keys are masked and held per session, and
+   authorization tokens are bound to the session and the exact connection. Clear
+   Credentials, End LIVE Session and expiry clear local keys and request server-side
+   revocation. The UI reports when revocation could not be confirmed.
+7. **External API isolation.** Ingress targets port 8501 only, with no additional port
+   mappings. Port 8000 is unreachable, and the public API path returns no FastAPI response.
+8. **HTTPS enforcement.** External ingress with `allowInsecure: false`, and HTTP
+   redirects to HTTPS.
+9. **Bounded hosting consumption.** Consumption profile, 0 to 1 replicas, API 0.25 vCPU
+   and 0.5 GiB, UI 0.5 vCPU and 1 GiB, one HTTP scale rule, and the budget alert in
+   place.
+10. **Visitor disclosure.** The LIVE panel states:
+    - the keys authorize calls to the visitor's resources;
+    - the owning Azure account is billed;
+    - keys are held temporarily in server-side session memory;
+    - what Clear and End do;
+    - a request already running may still finish;
+    - memory erasure cannot be guaranteed.
+11. **Independent technical acceptance** of the exact candidate and image digest.
+12. **Separate, explicit human authorization** for the actual public activation. This
+    contract, a passing review or a passing runbook check does not authorize activation.
+
+The residual risks below remain after activation and are accepted only through
+condition 12.
 
 ## Assumptions
 
@@ -47,10 +87,10 @@ decision and human authorization.
 | Threat | Control | Layer |
 |---|---|---|
 | Switch to LIVE mode or reach paid providers | The mode comes only from the server environment. With `KNOWLEDGE_RAG_PUBLIC_DEMO=true`, any mode other than `offline` makes the service not ready, and no Azure pipeline is built. No `AZURE_*` setting or secret exists in the deployment. No request field selects a mode: schemas are strict and extra fields are rejected with 422. | `service.build_service`, API schemas, deployment spec |
-| Supply credentials | Only the LIVE BYOK validate and run routes take provider credentials. Public activation requires `KNOWLEDGE_RAG_BYOK_ENABLED` to be absent. The UI hides LIVE controls and the API denies well-formed LIVE requests with 403 `not_permitted`. Request validation and HTTP limits can reject requests earlier. | API schemas, BYOK flag, DEPLOYMENT.md Step 6 |
+| Supply credentials | Only the LIVE BYOK validate and run routes take provider credentials, and only for the visitor's own Azure resources, after both consents. Without `KNOWLEDGE_RAG_BYOK_ENABLED=true` the UI hides LIVE controls and the API denies well-formed LIVE requests with 403 `not_permitted`. Request validation and HTTP limits can reject requests earlier. | API schemas, BYOK flag, "LIVE BYOK" below |
 | Upload documents or grow the shared index | `ingest/documents` returns **403** `not_permitted` in the public demo. Sample ingestion accepts only approved names. The UI has no upload control, and Streamlit `maxUploadSize` is 1 MB. | `KnowledgeService.ingest_documents`, Streamlit config |
 | Oversized or malformed requests | POST bodies over 2.5 MB get 413 before parsing, including streamed bodies with no length. Strict pydantic models return 422 with field paths only. Streamlit WebSocket messages are capped at 5 MB. | `_HttpBoundary`, API schemas, Streamlit config |
-| Request floods (CPU and queueing) | The API allows 120 requests per process per 60 seconds and returns **429** with `Retry-After`. Only GET health and readiness probes are exempt. The public UI permits 12 actions per session per 60 seconds, reuses ready status for 10 seconds and caches evaluation results for that session. Domain calls are serialized. There is at most 1 replica. | `RateLimiter`, Streamlit session state, service lock, scale rule |
+| Request floods (CPU and queueing) | The API allows 120 requests per process per 60 seconds and returns **429** with `Retry-After`. Only GET health and readiness probes are exempt. The public UI permits 12 actions per session per 60 seconds, and 40 actions per caller network per 60 seconds across all of that network's sessions ("Per-caller limits"). It shares one ready status across sessions for 10 seconds and caches evaluation results per session. Domain calls are serialized. There is at most 1 replica. | `RateLimiter`, `PublicStatusCache`, Streamlit session state, `CallerThrottle`, service lock, scale rule |
 | Privileged tools or MCP expansion | The C02 agent's tool allowlist is unchanged. The C05 MCP server is a separate stdio process that the container never starts, with no HTTP surface. | Accepted C02/C05 code, Dockerfile `CMD` |
 | Cloud resource changes | The app has no Azure credentials or managed identity. Azure's registry configuration references the app-level GHCR secret for private image pulls. | Deployment spec |
 | Secret disclosure | The image contains no secrets. The pull token is used only by the platform's image pull and never reaches the app's environment. Errors are fixed strings, with no input echo or upstream detail. `/ready` reports setting names only. Streamlit shows no error details. | Dockerfile, API error handlers, Streamlit config |
@@ -62,11 +102,14 @@ decision and human authorization.
 
 ## Residual risks (accepted for a recruiter demo)
 
-1. **Availability.** Every anonymous session shares the API budget. Reconnecting with
-   multiple sessions can still exhaust it, and enough sessions can exhaust UI memory.
-   The per-session limit is a guard against repeated work inside one session. The API
-   sees Streamlit's connection and has no trustworthy visitor identity. Azure ingress
-   IP rules are used to restrict preflight access.
+1. **Availability.** Every anonymous session shares the API budget and the LIVE capacity.
+   Per-caller limits bound action and LIVE admissions across sessions from one network.
+   Distributed clients with many addresses can still exhaust shared capacity.
+   - Page loads and reruns still use UI resources. Sessions share ready status reads,
+     but an unavailable backend can receive failed status refresh attempts.
+   - The API sees Streamlit's connection and has no visitor identity. The Streamlit tier
+     sees a network address, not an authenticated visitor.
+   - Azure ingress IP rules restrict preflight access.
 2. **Shared state.** All visitors share one in-memory index. In the public demo it holds
    only the samples and cannot be changed, so a visitor cannot affect another visitor's
    results. The index resets on every restart and is rebuilt from the samples.
@@ -75,8 +118,9 @@ decision and human authorization.
    restored. Rotation is described in DEPLOYMENT.md.
 4. **GitHub Packages transfer.** The image is about 710 MB uncompressed. Record current
    GHCR transfer and billing terms at D2 and measure the private-image cold start.
-5. **No authentication** on the public surface, by design. Privileged capabilities (LIVE
-   mode, caller documents) are not exposed there. Their separate deployment requires
+5. **No authentication** on the public surface, by design. Privileged capabilities
+   (owner-credential LIVE mode, caller documents) are not exposed there. Visitor-funded
+   LIVE BYOK is exposed only under the acceptance contract above. Their separate deployment requires
    Entra ID or private ingress (DEPLOYMENT.md, "Private LIVE deployment").
 6. **Supply chain.** Dependencies are pinned exactly, and the base image is pinned by
    digest. Security updates need a deliberate rebuild and re-verification.
@@ -124,16 +168,23 @@ AI Search index and Azure OpenAI deployments. It is off unless the API runs with
 off, the UI shows no LIVE controls and well-formed requests reaching the LIVE service
 are denied with 403 `not_permitted`. The flag is a deployment switch, not user authentication.
 
-**Anonymous public LIVE stays disabled** (see "Public activation invariant"). Any hosted
-enablement is the owner-restricted app only; none has happened yet. Enabling it on an
-anonymous public surface needs a separate decision, because of these risks:
+Public LIVE BYOK is permitted only under the "Public activation acceptance contract"
+and a separate human activation decision. The public threat statement:
 
+- **Visitor-funded provider usage.** Every provider call uses the visitor's keys against
+  the visitor's resources, and the account that owns them is billed. The owner's AI
+  resources are never used.
 - **Stolen-key laundering.** Anyone could send stolen Azure keys through the app's egress
-  address and hide their own origin.
-- **Credential custody.** Visitors would be trusting a third-party demo with their keys
-  held in server memory.
-- **Compute abuse.** LIVE requests keep the replica busy longer; the process-wide limits
-  below cap, but do not eliminate, that cost to the app owner.
+  address and hide their own origin. This is mitigated by:
+  - the per-caller, session and process limits;
+  - read-only Search operations, fixed provider operations and the 500-token chat cap.
+
+  It is not prevented.
+- **Credential custody.** Visitors trust a third-party demo with keys held temporarily in
+  server memory ("Credential custody", below). The LIVE panel discloses this.
+- **Owner-funded hosting.** LIVE requests keep the replica busy longer. The limits below
+  bound the rate, and one replica bounds the size, but neither is a monetary cap ("Cost
+  exposure").
 
 ### Credential custody and trust boundaries
 
@@ -223,12 +274,51 @@ clear server memory.
 - Lifetimes: authorization 30 minutes, idle 15 minutes, session 60 minutes.
 - Budgets: 20 operations per session per rolling hour, enforced by the server and **not**
   reset by revalidation; 30 operations per rolling minute and 2 concurrent per API process.
+  In the public demo the UI also applies per-caller LIVE limits (below).
   Validation and failed admitted operations count. A new browser session gets a new
   session budget; the process-wide limits still apply. These limits are not a monetary
   cap.
 - LIVE never takes the OFFLINE service lock or uses its own operation budget to limit
   OFFLINE. Both modes still share process, host and ordinary HTTP capacity. There is
   no fallback between OFFLINE and LIVE or to owner credentials.
+
+### Per-caller limits
+
+In the public demo the Streamlit server applies these limits to each caller network,
+across all of that network's browser sessions:
+
+- 40 actions per 60 seconds;
+- 10 LIVE operations (Validate or a LIVE run) per 60 seconds;
+- 60 LIVE operations per hour;
+- one LIVE call in flight at a time.
+
+All earlier limits stay in force. A caller rejection prevents the requested operation
+from reaching the backend or provider and shows a fixed message. An admitted LIVE
+operation spends its rate budget even if the operation subsequently fails. A busy
+caller spends the public action allowance for the submission, while the LIVE rate
+budget counts only operations admitted into the in-flight slot.
+
+- **Identity.** Azure Container Apps ingress appends the address it observed to
+  `X-Forwarded-For`. Microsoft documents that only the rightmost value comes from the
+  platform; earlier values are client-controlled. Only that rightmost entry is used.
+  - IPv6 is grouped by /64.
+  - A missing, malformed, loopback, unspecified or multicast value falls into one
+    shared bucket.
+  - Neither a new session ID nor a forged header mints a new budget.
+  - Streamlit's `ip_address` and the API's peer address (the Streamlit container) are
+    never used.
+- **Trust assumption.** This relies on documented ingress behavior and on no proxy in
+  front of ingress. It was not verified against forged headers on the hosted app. A
+  CDN or Front Door in front of ingress would invalidate it.
+- **State.** Callers are stored as truncated HMAC-SHA-256 digests under random
+  process-local keys. The public-action and LIVE throttles each track up to 2,048
+  caller records. At capacity, each throttle reclaims expired records and refuses
+  new callers when there is no space. Records with LIVE calls in flight stay until
+  release. State is process-local and resets on restart.
+- **Limits of the control.** It is an address-based fairness control, not
+  authentication. Visitors behind one NAT or carrier-grade NAT share a budget, and a
+  distributed client is bounded only by the process-wide limits. The LIVE limits count
+  submissions in the UI, so a submission that the API later refuses still counts.
 
 ### Grounding, citation integrity and untrusted model output
 
@@ -294,4 +384,5 @@ Orchestration accepted, 4 of 4. Details are in PROJECT_STATUS.md.
 
 Hosted: Step 32 verified the earlier D1 build under owner-restricted ingress.
 Enhanced hosted validation follows DEPLOYMENT.md Step 5. Anonymous activation under
-Step 6 remains pending and requires the BYOK flag to be absent.
+Step 6 remains pending. It requires the acceptance contract above, including the
+independently accepted image and a separate human authorization.

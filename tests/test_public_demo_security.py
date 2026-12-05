@@ -414,3 +414,57 @@ def test_publication_and_activation_are_guarded() -> None:
     assert doc.index("$rules[0].ipAddressRange") < doc.index("access-restriction remove")
     assert "New-TemporaryFile" in doc and "*> $null" in doc
     assert "Set-DemoSpec -Operation update" in doc
+
+
+def _step6_block() -> str:
+    doc = (ROOT / "docs" / "DEPLOYMENT.md").read_text(encoding="utf-8")
+    section = doc.split("### Step 6: public activation [D2]", 1)[1].split("### Step 7", 1)[0]
+    blocks = re.findall(r"```powershell\r?\n(.*?)```", section, re.DOTALL)
+    assert len(blocks) == 1
+    return blocks[0]
+
+
+def test_public_activation_enforces_the_dual_mode_acceptance_contract() -> None:
+    block = _step6_block()
+    guard, removal = block.split("az containerapp ingress access-restriction remove", 1)
+    # Step 53: the obsolete "BYOK flag absent" rule is replaced by the dual-mode contract.
+    assert "BYOK flag removed" not in block
+    for required in (
+        "-cne 'VERIFIED'",
+        "-cne 'ACTIVATE PUBLIC DUAL-MODE'",  # separate explicit human authorization
+        "$Step5CheckedRelease.Image -cne $AcceptedImageRef",
+        "$release.ready -ne $Step5CheckedRelease.Revision",
+        "$_.image -cne $AcceptedImageRef",  # independently accepted image (limits)
+        "$apiEnv.Count -ne 3",
+        "$apiEnv['KNOWLEDGE_RAG_MODE'] -cne 'offline'",
+        "$apiEnv['KNOWLEDGE_RAG_PUBLIC_DEMO'] -cne 'true'",
+        "$apiEnv['KNOWLEDGE_RAG_BYOK_ENABLED'] -cne 'true'",  # both modes preserved
+        "$_.name -like 'AZURE_*' -or $_.secretRef",  # no owner credentials
+        "$release.secretNames[0] -cne 'ghcr-pull-token'",
+        "$release.identity -ne 'None'",
+        "$uiEnv['KNOWLEDGE_RAG_API_URL'] -cne 'http://127.0.0.1:8000'",
+        "$traffic[0].weight -ne 100",
+        "$ing.targetPort -ne 8501",
+        "$ing.allowInsecure -ne $false",  # HTTPS enforcement
+        "$ing.additionalPortMappings -or $ing.exposedPort",  # external API isolation
+        "$scale.maxReplicas -ne 1",
+        "$api[0].resources.cpu -ne 0.25",
+        "$ui[0].resources.memory -ne '1Gi'",
+        "$budget.amount -ne 10",
+        "$budget.timePeriod.startDate",
+        "$alert.threshold -ne $threshold",
+        "$alert.contactEmails -isnot [array]",
+        "$rules[0].name -ne 'owner-preflight'",
+    ):
+        assert required in guard, required
+    assert re.match(
+        r"^ --name \$App --resource-group \$Rg --subscription \$Sub --rule-name owner-preflight",
+        removal,
+    )
+    assert "Ingress rules are not confirmed empty." in removal
+    doc = (ROOT / "docs" / "DEPLOYMENT.md").read_text(encoding="utf-8")
+    assert "az containerapp ingress disable --name $App" in doc  # kill switch preserved
+    assert "--remove-env-vars KNOWLEDGE_RAG_BYOK_ENABLED" in doc  # LIVE suspension preserved
+    security = (ROOT / "docs" / "PUBLIC_DEMO_SECURITY.md").read_text(encoding="utf-8")
+    assert "## Public activation acceptance contract" in security
+    assert "Public activation invariant" not in security
