@@ -4,8 +4,12 @@ These tests assume an attacker calls the backend directly, so every boundary is
 checked at the service or HTTP layer rather than through hidden UI controls.
 """
 
+import base64
+import json
 import re
+import shutil
 import socket
+import subprocess
 import tomllib
 import urllib.request
 from collections.abc import Iterator
@@ -424,6 +428,115 @@ def _step6_block() -> str:
     return blocks[0]
 
 
+def test_step6_budget_accepts_azure_shape_and_rejects_unsafe_configuration() -> None:
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("The deployment guard requires PowerShell 7.4 or later.")
+    block = _step6_block()
+    _, budget_section = block.split("$now = [DateTime]::UtcNow", 1)
+    predicates, _ = budget_section.split("$rules = ", 1)
+    # Parse the full runbook block without executing it. Run only the predicates
+    # against fixed JSON fixtures, with no CLI calls or authorization inputs.
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$data = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$parseErrors = $null
+[void][System.Management.Automation.Language.Parser]::ParseInput(
+    $data.block, [ref]$null, [ref]$parseErrors
+)
+if ($parseErrors.Count) { throw ($parseErrors -join "`n") }
+$now = ([datetimeoffset]'2026-12-06T12:00:00Z').UtcDateTime
+$checkBudget = [scriptblock]::Create($data.predicates)
+foreach ($case in $data.cases) {
+    try {
+        $budget = $case.budget
+        & $checkBudget
+        $passed = $true
+    } catch {
+        $passed = $false
+        [Console]::Error.WriteLine("$($case.name): $($_.Exception.Message)")
+    }
+    if ($passed -ne $case.accept) {
+        throw "Unexpected budget result for $($case.name): accepted=$passed"
+    }
+}
+"""
+    observed = {
+        "amount": 10.0,
+        "category": "Cost",
+        "timeGrain": "Monthly",
+        "filter": {},
+        "timePeriod": {"startDate": "2026-11-01T00:00:00Z", "endDate": "2027-02-28T00:00:00Z"},
+        "currentSpend": {"unit": "USD"},
+        "notifications": {
+            f"{kind.lower()}_GreaterThan_{threshold}_Percent": {
+                "enabled": True,
+                "thresholdType": kind,
+                "threshold": float(threshold),
+                "operator": "GreaterThan",
+                "contactEmails": ["owner@example.invalid", "backup@example.invalid"],
+            }
+            for kind, threshold in [("Actual", 50), ("Actual", 100), ("Forecasted", 100)]
+        },
+    }
+    notifications = observed["notifications"]
+    alert_key = "actual_GreaterThan_50_Percent"
+    alert = notifications[alert_key]
+    cases = [{"name": "live ARM shape", "accept": True, "budget": observed}]
+    runbook_keys = ("actual50", "actual100", "forecast100")
+    inclusive = {
+        key: {**value, "operator": "GreaterThanOrEqualTo"}
+        for key, value in zip(runbook_keys, notifications.values(), strict=True)
+    }
+    unfiltered = {**observed, "notifications": inclusive}
+    del unfiltered["filter"]
+    cases.append({"name": "runbook-created budget", "accept": True, "budget": unfiltered})
+    period = observed["timePeriod"]
+    filter_dimension = {"name": "ResourceId", "operator": "In", "values": ["/resource"]}
+    for name, changes in (
+        ("wrong amount", {"amount": 11}),
+        ("string amount", {"amount": "10"}),
+        ("wrong currency", {"currentSpend": {"unit": "EUR"}}),
+        ("wrong category", {"category": "ReservationUtilization"}),
+        ("array category", {"category": ["Cost"]}),
+        ("wrong grain", {"timeGrain": "Quarterly"}),
+        ("filtered", {"filter": {"dimensions": filter_dimension}}),
+        ("non-object filter", {"filter": False}),
+        ("expired", {"timePeriod": {**period, "endDate": "2026-12-06T11:00:00Z"}}),
+        ("future", {"timePeriod": {**period, "startDate": "2026-12-07T00:00:00Z"}}),
+        ("invalid date", {"timePeriod": {**period, "endDate": "not-a-date"}}),
+        ("ambiguous date", {"timePeriod": {**period, "endDate": "2/28/2027"}}),
+        ("missing alerts", {"notifications": None}),
+        ("extra alert", {"notifications": {**notifications, "extra": alert}}),
+    ):
+        cases.append({"name": name, "accept": False, "budget": {**observed, **changes}})
+    for name, changes in (
+        ("disabled", {"enabled": False}),
+        ("malformed enabled flag", {"enabled": "true"}),
+        ("too-late threshold", {"threshold": 51}),
+        ("string threshold", {"threshold": "50"}),
+        ("duplicate threshold", {"threshold": 100}),
+        ("wrong threshold type", {"thresholdType": "Forecasted"}),
+        ("equality only", {"operator": "EqualTo"}),
+        ("unknown operator", {"operator": "LessThan"}),
+        ("missing recipients", {"contactEmails": []}),
+        ("scalar recipient", {"contactEmails": "owner@example.invalid"}),
+        ("bad recipient", {"contactEmails": ["invalid"]}),
+    ):
+        changed = {**observed, "notifications": {**notifications, alert_key: {**alert, **changes}}}
+        cases.append({"name": name, "accept": False, "budget": changed})
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    result = subprocess.run(  # noqa: S603 - fixed test script and repository guard fragment
+        [pwsh, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        input=json.dumps({"block": block, "predicates": predicates, "cases": cases}),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+
+
 def test_public_activation_enforces_the_dual_mode_acceptance_contract() -> None:
     block = _step6_block()
     guard, removal = block.split("az containerapp ingress access-restriction remove", 1)
@@ -452,7 +565,8 @@ def test_public_activation_enforces_the_dual_mode_acceptance_contract() -> None:
         "$ui[0].resources.memory -ne '1Gi'",
         "$budget.amount -ne 10",
         "$budget.timePeriod.startDate",
-        "$alert.threshold -ne $threshold",
+        "@('Actual:50', 'Actual:100', 'Forecasted:100')",
+        '$requiredAlerts.Remove("$($alert.thresholdType):$($alert.threshold)")',
         "$alert.contactEmails -isnot [array]",
         "$rules[0].name -ne 'owner-preflight'",
     ):

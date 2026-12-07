@@ -707,21 +707,39 @@ if ($release.profile -ne 'Consumption' -or $scale.minReplicas -ne 0 -or $scale.m
 $budgetUrl = "https://management.azure.com/subscriptions/$Sub/resourceGroups/$Rg/providers/Microsoft.Consumption/budgets/$($BudgetName)?api-version=2024-08-01"
 $budget = az rest --method get --url $budgetUrl --subscription $Sub --query properties --output json | ConvertFrom-Json
 $now = [DateTime]::UtcNow
-if ($budget.amount -ne 10 -or $budget.category -ne 'Cost' -or $budget.timeGrain -ne 'Monthly' -or
-    $budget.filter -or -not $budget.timePeriod.startDate -or -not $budget.timePeriod.endDate -or
-    ([DateTime]$budget.timePeriod.startDate).ToUniversalTime() -gt $now -or
-    ([DateTime]$budget.timePeriod.endDate).ToUniversalTime() -le $now -or
-    @($budget.notifications.PSObject.Properties).Count -ne 3) {
+$dateFormat = '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})$'
+$validDate = { param($value) $value -is [DateTime] -or $value -is [DateTimeOffset] -or
+    ($value -is [string] -and $value -cmatch $dateFormat) }
+if ($budget -isnot [pscustomobject] -or
+    ($budget.amount -isnot [long] -and $budget.amount -isnot [double]) -or $budget.amount -ne 10 -or
+    $budget.currentSpend -isnot [pscustomobject] -or $budget.currentSpend.unit -isnot [string] -or
+    $budget.currentSpend.unit -cne 'USD' -or $budget.category -isnot [string] -or $budget.category -cne 'Cost' -or
+    $budget.timeGrain -isnot [string] -or $budget.timeGrain -cne 'Monthly' -or
+    ($null -ne $budget.filter -and ($budget.filter -isnot [pscustomobject] -or
+        @($budget.filter.PSObject.Properties).Count -ne 0)) -or
+    $budget.timePeriod -isnot [pscustomobject] -or
+    -not (& $validDate $budget.timePeriod.startDate) -or -not (& $validDate $budget.timePeriod.endDate) -or
+    ([DateTimeOffset]$budget.timePeriod.startDate).UtcDateTime -gt $now -or
+    ([DateTimeOffset]$budget.timePeriod.endDate).UtcDateTime -le $now) {
     throw 'The approved budget alert is missing, expired or changed.'
 }
-$expectedAlerts = @{ actual50 = @(50, 'Actual'); actual100 = @(100, 'Actual'); forecast100 = @(100, 'Forecasted') }
-foreach ($name in $expectedAlerts.Keys) {
-    $alert = $budget.notifications.$name
-    $threshold, $thresholdType = $expectedAlerts[$name]
-    if ($alert.enabled -isnot [bool] -or -not $alert.enabled -or $alert.threshold -ne $threshold -or
-        $alert.thresholdType -ne $thresholdType -or $alert.operator -ne 'GreaterThanOrEqualTo' -or
+# Azure may return an empty filter object and use different notification keys.
+# GreaterThan alerts on threshold breach. GreaterThanOrEqualTo also alerts on equality.
+$notifications = @($budget.notifications.PSObject.Properties)
+if ($budget.notifications -isnot [pscustomobject] -or $notifications.Count -ne 3) {
+    throw 'Expected three approved budget notifications.'
+}
+$requiredAlerts = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$requiredAlerts.UnionWith([string[]]@('Actual:50', 'Actual:100', 'Forecasted:100'))
+foreach ($notification in $notifications) {
+    $alert = $notification.Value
+    if ($alert -isnot [pscustomobject] -or $alert.enabled -isnot [bool] -or -not $alert.enabled -or
+        ($alert.threshold -isnot [long] -and $alert.threshold -isnot [double]) -or
+        $alert.thresholdType -isnot [string] -or $alert.operator -isnot [string] -or
+        $alert.operator -cnotin @('GreaterThan', 'GreaterThanOrEqualTo') -or
         $alert.contactEmails -isnot [array] -or @($alert.contactEmails).Count -lt 1 -or
-        @($alert.contactEmails | Where-Object { $_ -isnot [string] -or $_ -notmatch '^[^@\s]+@[^@\s]+$' }).Count) {
+        @($alert.contactEmails | Where-Object { $_ -isnot [string] -or $_ -notmatch '^[^@\s]+@[^@\s]+$' }).Count -or
+        -not $requiredAlerts.Remove("$($alert.thresholdType):$($alert.threshold)")) {
         throw 'The approved budget thresholds or email recipients are missing or changed.'
     }
 }
