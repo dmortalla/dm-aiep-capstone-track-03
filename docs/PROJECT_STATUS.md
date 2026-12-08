@@ -15,41 +15,48 @@ results are kept with their own dispositions.
 | C05: MCP | Accepted (Step 19.2) | `91fd264` | `origin/main` | n/a | n/a | n/a |
 | C06: Integrated app (local) | Accepted (Step 21.2) | `6c771b3` | `origin/main` | See D2 | See D2 | Not accepted |
 | C06 D1: Public-demo security and deployment readiness | Accepted (Step 26.2 reciprocal) | `6c771b3` | `origin/main` | See D2 | See D2 | Not accepted |
-| C06 D2: Azure deployment and human demo | Owner-restricted deployment PASS (Step 32) | `6c771b3` | `origin/main` | Owner-restricted, earlier `6c771b3` image; not public | **Pending** | Not accepted |
-| C06 UI-01: Enterprise Streamlit presentation | Accepted (Step 34.2 reciprocal; loop closed) | Not committed | Not pushed | Not deployed | Pending (hosted) | Not accepted |
-| C06 LIVE-01: Secure LIVE BYOK | Accepted (Step 46.2 reciprocal; loop closed). Actual local Azure LIVE 4 of 4 (Step 47) | Not committed | Not pushed | Not deployed | Pending (hosted) | Not accepted |
-| C06 Step 48: Release documentation | Accepted (Step 48.2 reciprocal; loop closed) | Not committed | Not pushed | n/a | n/a | Not accepted |
+| C06 D2: Azure deployment and human demo | Owner-restricted deployment PASS (Step 32). Dual-mode release deployed owner-restricted (Step 54) and independently accepted (Step 55) | `6c771b3`; current release `e46974d` | `origin/main` | Owner-restricted: revision `0000004`, image `3b5c71e1...`. **Not public** | Accepted (Step 54, hosted OFFLINE and LIVE) | Not accepted |
+| C06 UI-01: Enterprise Streamlit presentation | Accepted (Step 34.2 reciprocal; loop closed) | `a83d8a3` (later `5b4b76f`, `e46974d`) | `origin/main` | Owner-restricted (revision `0000004`) | Accepted (Step 54) | Not accepted |
+| C06 LIVE-01: Secure LIVE BYOK | Accepted (Step 46.2 reciprocal; loop closed). Actual local Azure LIVE 4 of 4 (Step 47). Hosted LIVE 4 of 4 (Step 54) | `a83d8a3` (later `5b4b76f`, `e46974d`) | `origin/main` | Owner-restricted (revision `0000004`) | Accepted (Step 54) | Not accepted |
+| C06 Step 48: Release documentation | Accepted (Step 48.2 reciprocal; loop closed) | `a83d8a3` | `origin/main` | n/a | n/a | Not accepted |
+| C06 public readiness and activation preflight (Steps 53 to 57) | Candidate accepted (Step 53.2). Deployed release accepted (Step 55, O2 closed). Preflight terminal ACCEPT (Step 56.1) | `e46974d` (application); `4c1b3db` (guard, Step 57) | `origin/main` | Owner-restricted (revision `0000004`); `4c1b3db` built no image | Accepted (Step 54) | Not accepted. Public activation is pending O3, O4 and O5 |
+| C06 Step 58: Documentation reconciliation | Builder READY_FOR_REVIEW. Independent review pending (Step 58.1) | Not committed | Not pushed | n/a | n/a | Not accepted |
 | C07: Security, governance, deliverables | Not started | n/a | n/a | n/a | n/a | n/a |
 
-"Git push" records the last verified state of the private repository's `origin/main`
-(Step 27 closeout, reconfirmed by the Step 32 baseline). UI-01, LIVE-01 and the Step 48
-documents exist only as uncommitted working-tree changes on top of `6c771b3`.
+"Git push" records the last verified state of the private repository's `origin/main`,
+which is `4c1b3db` after Step 57. The Step 58 documentation changes exist only as
+uncommitted working-tree changes on top of `4c1b3db`.
 
 Overall engineering story counts are not recorded in this repository's authorized
 material, so this file tracks chunks, milestones and steps only.
 
 ## Current state at a glance
 
-- **Enhanced release candidate:** 16 working-tree paths on `main` over HEAD `6c771b3`.
-  It combines UI-01 and LIVE-01. The application source, tests and configuration were
-  accepted by the Step 46.2 reciprocal verification. The release documents are under
-  independent review.
-- **Accepted engineering candidate:** binding `0121ed723a5ab5f55f0f053333828766`.
-  The binding is the MD5 of the ordered `sha256sum` lines (`<sha256>  <path>` + LF).
-  Step 48 changes only the four documentation paths, so the final documentary
-  candidate has a new binding. That binding is recorded in the Step 48 evidence.
-- **Formal quality gates on the accepted bytes (Step 46.2):**
-  - Ruff PASS;
-  - focused suite 286 passed;
-  - full suite 730 passed;
-  - compilation of 32 files PASS.
+- **Deployed application release:** commit `e46974d1c6db323e4a5373772c0c87ac9bfcee1a`,
+  candidate binding `8d1646da96df8997b0496ac75a15cf78` (Steps 53.2 and 54). Image
+  `ghcr.io/dmortalla/knowledge-rag@sha256:3b5c71e1ea2d8de769b5edb3d961b3698f3ca3495502baac639c61d4d86cbf85`
+  (private GHCR). Revision `ca-taie-m11-t3-demo--0000004`, with owner-only ingress
+  (one `/32` Allow rule).
+- **Published activation guard:** commit `4c1b3dbd488d050e946a46ff41b32a0ae0306e1b`,
+  binding `b18c1050f40f12135b366da24d48eac4` (Step 57). It changes only
+  `docs/DEPLOYMENT.md` and one test file. It produced **no** new image or revision.
+- **Both operating modes are deployed.** The Offline Demo is credential-free and
+  deterministic. LIVE Azure AI runs visitor-funded RAG on Azure AI Search with explicit
+  BYOK (`KNOWLEDGE_RAG_BYOK_ENABLED=true`). No owner AI credentials are in the app.
+- **Hosted acceptance (Step 54):**
+  - OFFLINE workflows passed.
+  - LIVE Validate, Ask, Agent and Orchestration passed once each, using the human's
+    own resources.
+  - Clear Credentials revoked the authorization on the server, and End LIVE Session
+    returned the app to OFFLINE.
+  - Human UI acceptance: ACCEPT.
+- **Quality gates on the deployed release:** Ruff PASS, full suite 766 passed, targeted
+  292 passed (reused in Step 54). The Step 57 guard correction added targeted checks:
+  3 passed, plus 27 guard fixtures (Steps 56 and 56.1).
 - **Actual local Azure LIVE acceptance: 4 of 4.** Validate, Ask and Agent passed in
   Step 41. Orchestration passed in Step 47.
-- **Existing hosted deployment:** the owner-restricted Container App from Step 32. It
-  runs the earlier D1 image built from commit `6c771b3`, not the enhanced candidate.
-  No hosted LIVE BYOK has ever been enabled.
-- **Public activation:** pending separate authorization. Anonymous access is OFFLINE
-  only and requires the LIVE BYOK flag to be absent.
+- **Public activation:** not performed and **not authorized**. It is waiting on the
+  human decisions O3, O4 and O5 (see "Remaining release obligations").
 
 ## C06 LIVE-01 history
 
@@ -123,24 +130,78 @@ unconfirmed, and the exact Step 45A parser branch stays undetermined.
 
 ## Remaining release obligations
 
-Each item needs its own authorization. None is complete.
+Each remaining item needs its own authorization.
 
-1. Step 48 documentary acceptance, by independent review.
-2. Separately authorized private GitHub release: commit and push of the accepted
-   candidate.
-3. Enhanced immutable container image build and private GHCR publication, verified by
-   digest.
-4. Enhanced owner-restricted Azure deployment: update the existing app to the new
-   digest with the owner-only ingress rule kept.
-5. Personal hosted application verification, OFFLINE first. Owner-restricted hosted
-   BYOK is optional and separately authorized.
-6. Separately authorized public activation. LIVE BYOK must be removed first; the public
-   surface is the OFFLINE demonstration.
-7. C07: security, governance and production-readiness closeout.
-8. Final portfolio and LinkedIn publication.
+Completed:
+
+1. Step 48 documentary acceptance (Step 48.2).
+2. Private GitHub releases: `a83d8a3` (UI-01 and LIVE-01), `5b4b76f`, `e46974d` (per-caller
+   release) and `4c1b3db` (Step 57 guard correction). The repository is private.
+3. Immutable image build and private GHCR publication, verified by digest: `3b5c71e1...`
+   (Step 54).
+4. Owner-restricted Azure deployment of that digest, with the owner-only rule kept:
+   revision `0000004` (Step 54).
+5. Personal hosted verification of the Offline Demo and of owner-restricted hosted LIVE
+   BYOK (Step 54). Independent deployment acceptance (Step 55, O2 closed).
+6. Technical activation preflight: O1 caller separation (Step 56), repeated forwarding
+   fields (Step 56.0.2), and terminal independent acceptance (Step 56.1).
+
+In progress:
+
+7. Step 58 documentation reconciliation (README.md, docs/PROJECT_STATUS.md and
+   docs/DEPLOYMENT.md). Builder candidate ready for independent review (Step 58.1). It is
+   not yet accepted or committed.
+
+Pending human decisions (technical acceptance does not imply them):
+
+8. **O3:** tolerance for hosting cost, and who monitors the budget alerts and how they
+   respond. The USD 10 monthly budget is an alert, not a hard cap. The historical
+   estimate for a continuously running replica is about USD 0.081 per active hour, or
+   about USD 58.32 per 30-day month before applicable grants. That is an estimate, not
+   a billed amount or an upper bound on Azure spending.
+9. **O4:** documented acceptance of the residual risks. These include shared NAT
+   callers, distributed load, ongoing replica time, and the limits of temporary
+   credential handling and in-flight revocation.
+10. **O5:** a separate, explicit authorization of public activation.
+
+Pending execution, each separately authorized:
+
+11. Public activation in one fresh PowerShell 7.4+ shell: Step 0, then Step 5 with
+    `$ExpectByok = $true` on the accepted image and revision, then Step 6 from the
+    published corrected runbook. BYOK stays enabled. The public surface is the Offline
+    Demo plus visitor-funded LIVE.
+12. Post-activation verification: the browser checklist from another network, Step 7
+    cold start and scale-to-zero, and budget-alert monitoring.
+13. C07: security, governance and production-readiness closeout. This includes the
+    remaining reconciliation of docs/PUBLIC_DEMO_SECURITY.md noted in Steps 54 and 55.
+14. Final portfolio and LinkedIn publication.
+
+The capstone is **not** complete.
 
 The procedures are in [DEPLOYMENT.md](DEPLOYMENT.md). The security boundaries are in
 [PUBLIC_DEMO_SECURITY.md](PUBLIC_DEMO_SECURITY.md).
+
+## C06 hosted dual-mode release and public readiness (Steps 52 to 58)
+
+| Step | Result | Disposition |
+|---|---|---|
+| 52 | Owner-restricted revision `0000003` (image `e71c1218...`): both operating modes and second-network denial accepted. | ACCEPTED. Retained as the owner-restricted rollback baseline. |
+| 53 / 53.1 / 53.2 | Per-caller public admission: 40 actions per minute, 10 LIVE per minute, 60 LIVE per hour, one LIVE call in flight, keyed by the ingress-observed address. Visitor disclosure. Step 6 replaced by the dual-mode acceptance contract. | ACCEPTED (53.2 reciprocal). Binding `8d1646da...`. |
+| 54 | Private release `e46974d` and private GHCR image `3b5c71e1...` deployed owner-restricted as revision `0000004`. Hosted OFFLINE and LIVE 4 of 4, revocation and End LIVE Session verified. Per-caller limits enforced across sessions; forged headers ignored. Scale-to-zero demonstrated about 5.5 minutes after activity. Cold start 54.9 s to HTTPS, about 57 s to a usable UI. Human UI acceptance. | PASS_QUALIFIED. O1 to O5 left open. |
+| 55 | Independent acceptance of the exact commit, image and revision. The committed Step 6 budget guard was found incompatible with the live Azure budget. | O2 CLOSED. Activation blocked pending O1 and the guard fix. |
+| 56 | Budget guard corrected (local candidate `b18c1050...`). O1 two-network check: separate caller budgets observed. The temporary rule was removed and owner-only ingress restored exactly. | O1 PASS. The report was appended after creation; the original prefix is preserved and verified in Step 56.1. |
+| 56.0.2 | Hosted repeated forwarding fields consume the owner's caller budget. | PASS. |
+| 56.1 | Independent reciprocal review of the guard and the preflight evidence. One replica was seen running about 11 minutes after the last known activity, cause not proven. | Terminal ACCEPT; no corrections; loop closed. |
+| 57 | Private publication of the guard correction, commit `4c1b3db`. No image build, publication or Azure change. | PASS. |
+| 58 | Documentation reconciliation of README.md, docs/PROJECT_STATUS.md and docs/DEPLOYMENT.md. | Builder READY_FOR_REVIEW. Independent review is Step 58.1. |
+
+Operational notes:
+
+- Scale-to-zero was demonstrated, but it is not guaranteed. An open browser tab can
+  keep a replica running.
+- The USD 10 monthly budget sends alerts at actual 50 percent, actual 100 percent and
+  forecast 100 percent. It does not stop spending.
+- Cost figures are the historical estimates in item 8 above, not measured bills.
 
 ## C06 D2 detail (Step 32, deployment execution)
 
@@ -161,7 +222,9 @@ The procedures are in [DEPLOYMENT.md](DEPLOYMENT.md). The security boundaries ar
   - cold-start and scale-to-zero measurement;
   - the human browser validation;
   - public activation.
-- These are historical deployment facts, not a current cloud inspection.
+- These are historical deployment facts, not a current cloud inspection. The items above
+  were completed later for the dual-mode release (Steps 52 to 56.1), except public
+  activation.
 
 ## C06 D1 detail (Step 26, Builder)
 
@@ -206,4 +269,6 @@ The procedures are in [DEPLOYMENT.md](DEPLOYMENT.md). The security boundaries ar
   - Local Docker smoke test: the image builds, runs as uid 10001, passes its HEALTHCHECK,
     and the API and UI containers interoperate.
 - C06 is **not complete** until the enhanced candidate is deployed, verified, and
-  personally accepted by the human in the deployed Streamlit UI.
+  personally accepted by the human in the deployed Streamlit UI. (Step 21 criterion. The
+  owner-restricted deployment, verification and personal acceptance were met in Step
+  54. Final C06 milestone acceptance has not been recorded.)

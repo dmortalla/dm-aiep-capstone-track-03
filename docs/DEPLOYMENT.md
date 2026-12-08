@@ -3,8 +3,15 @@
 > **Status:**
 > - The D1 image was published and the owner-restricted D2 app was created (Step 32,
 >   2026-11-24).
-> - The enhanced candidate (UI-01 and LIVE-01) is **not** published or deployed.
-> - Public activation (Step 6) has **not** been performed.
+> - The dual-mode public-readiness release (commit `e46974d`, image `3b5c71e1...`,
+>   revision `ca-taie-m11-t3-demo--0000004`) is deployed **owner-restricted** (Step 54).
+>   Its hosted OFFLINE and LIVE acceptance are recorded in Step 54, and Step 55 accepted
+>   it independently. See "Current owner-restricted release" below.
+> - The corrected Step 6 budget guard was published in commit `4c1b3db` (Step 57). That
+>   commit changes only this document and a test. It built no image and created no
+>   revision.
+> - Public activation (Step 6) has **not** been performed and is **not authorized**. The
+>   human decisions O3, O4 and O5 are outstanding.
 >
 > Every step marked **[D2]** needs explicit human authorization first. This includes
 > registry credentials, image publication, cloud changes, deployment, public ingress,
@@ -12,10 +19,33 @@
 > [PUBLIC_DEMO_SECURITY.md](PUBLIC_DEMO_SECURITY.md). Milestone status is in
 > [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
+## Current owner-restricted release
+
+These values come from the Step 54 release evidence and the Step 55 and Step 56.1
+independent reviews. The last read-only check was Step 56.1 (2026-12-07). They are not
+a live inspection, so confirm the current state read-only before relying on them.
+
+| Item | Value |
+|---|---|
+| Owner-restricted URL | <https://ca-taie-m11-t3-demo.livelysmoke-66bd643b.centralus.azurecontainerapps.io> |
+| Application release commit | `e46974d1c6db323e4a5373772c0c87ac9bfcee1a`, candidate binding `8d1646da96df8997b0496ac75a15cf78` (Steps 53.2 and 54) |
+| Image (both containers) | `ghcr.io/dmortalla/knowledge-rag@sha256:3b5c71e1ea2d8de769b5edb3d961b3698f3ca3495502baac639c61d4d86cbf85` (private GHCR) |
+| Revision | `ca-taie-m11-t3-demo--0000004`, sole active revision, 100 percent traffic |
+| Configuration | `KNOWLEDGE_RAG_MODE=offline`, `KNOWLEDGE_RAG_PUBLIC_DEMO=true`, `KNOWLEDGE_RAG_BYOK_ENABLED=true`; no owner AI credentials; one `owner-preflight` /32 Allow rule; Consumption, 0 to 1 replicas; `ghcr-pull-token` the only secret |
+| Hosted acceptance (Step 54) | OFFLINE workflows; LIVE Validate, Ask, Agent and Orchestration with the human's own Azure resources; Clear Credentials with server-side revocation; End LIVE Session back to OFFLINE; human UI acceptance |
+| Security verification | Per-caller limits enforced across sessions. Forged and prefixed forwarding headers ignored (Step 54). Repeated forwarding fields consume the owner's budget (Step 56.0.2). Two networks have separate caller budgets (O1, Step 56). Second-network denial observed. HTTP redirects to HTTPS, there is no public FastAPI route and port 8000 is unreachable. |
+| Independent acceptance | Step 55 accepted the exact commit, image and revision (O2 closed). Step 56.1 accepted the activation preflight (terminal ACCEPT). |
+| Activation guard | Corrected Step 6 budget guard published in commit `4c1b3dbd488d050e946a46ff41b32a0ae0306e1b`, binding `b18c1050f40f12135b366da24d48eac4` (Step 57). It is documentation and tests only, with no new image or revision. |
+| Scaling observations | Scale-to-zero was demonstrated about 5.5 minutes after the last activity (Step 54). Cold start took 54.9 seconds to an HTTPS response and about 57 seconds to a usable UI. Later, one replica was seen running about 11 minutes after the last known activity (Step 56.1); its cause is not proven. Scale-down to zero is therefore demonstrated but not guaranteed. |
+| Rollback target (owner-restricted only) | Historical revision `ca-taie-m11-t3-demo--0000003`, image `ghcr.io/dmortalla/knowledge-rag@sha256:e71c1218c3e8ac2ee763d4d7bb57951b8211a9be63aa581f342c8d68ab0f7a58`. This is the dual-mode baseline accepted in Step 52. It was built before the per-caller admission release `e46974d`, and it has no independent acceptance for public activation. See "Rollback or suspension". |
+| Public activation | Not performed. Not authorized. |
+
 ## Existing hosted deployment (historical record)
 
-These values were recorded at deployment time (Step 32). They are not a fresh cloud
-inspection, so confirm the current state read-only before relying on them.
+These values were recorded at deployment time (Step 32). They describe the earlier
+OFFLINE-only D1 deployment and are superseded by "Current owner-restricted release"
+above. Do not use them as the current state or as a rollback target for the dual-mode
+release.
 
 | Item | Value |
 |---|---|
@@ -25,11 +55,12 @@ inspection, so confirm the current state read-only before relying on them.
 | Source commit | `6c771b3` (D1). Earlier than the enhanced UI-01 and LIVE-01 candidate. |
 | Configuration | OFFLINE public demo, BYOK flag absent, one `owner-preflight` /32 Allow rule, Consumption, 0 to 1 replicas, `ghcr-pull-token` the only secret |
 | Verified then | HTTPS health 200, HTTP 301 to HTTPS, no FastAPI response on the public path, port 8000 unreachable, both containers ready |
-| Not yet verified | Second-network denial, cold start and scale-to-zero, human browser acceptance |
+| Not yet verified (at Step 32) | Second-network denial, cold start and scale-to-zero, human browser acceptance |
 
 The Step 32 ingress policy allowed only the owner's IPv4 address. Step 52 later
 accepted second-network denial and both operating modes on owner-restricted revision
-`ca-taie-m11-t3-demo--0000003`.
+`ca-taie-m11-t3-demo--0000003`. Step 54 replaced it with revision `0000004`, and
+measured scale-to-zero and cold start there.
 
 ## Target topology
 
@@ -806,12 +837,17 @@ Confirm the public URL stops serving the application and check that the replica 
 down. Ingress disablement alone does not verify immediate replica termination. If usage
 must stop immediately or the replica persists, delete the app as shown below.
 
-**Restore or roll back:** select a previously approved, verified private GHCR digest
-and assign it to `$ImageRef`. Run Step 0 with `$PreflightOperation = 'update'` and
-load only the `Set-DemoSpec` function definition from Step 4. Use the authorized owner IPv4. The update preflight
-retrieves the environment ID and verifies the existing app.
-Disable ingress first. Then apply the owner-restricted spec, using the current pull
-token, and reacquire the Azure hostname.
+**Contain exposure immediately.** If exposure is unexpected, use the kill switch above
+and verify closure. If owner-only ingress has already been restored, confirm the sole
+approved `/32` Allow rule and second-network denial. Containment can proceed while image
+rollback and LIVE restoration await their applicable authorization.
+
+**Restore the owner-restricted image.** When an image update is separately authorized,
+assign the full verified private GHCR digest reference from the table above to `$ImageRef`
+and run Step 0 with `$PreflightOperation = 'update'`. Load only the `Set-DemoSpec`
+function definition from Step 4. The preflight retrieves the environment ID and verifies
+the existing app. Disable ingress first, if still enabled. Apply the owner-restricted spec
+using the authorized owner IPv4 and current pull token, then reacquire the Azure hostname.
 
 ```powershell
 Set-DemoSpec -Operation update
@@ -819,8 +855,30 @@ $Fqdn = az containerapp show --name $App --resource-group $Rg --query properties
 if (-not $Fqdn) { throw 'Ingress hostname is missing.' }
 ```
 
-Repeat Steps 5 and 7 while restricted and obtain D2 activation approval through Step 6 before sharing
-the URL again. To run a cold-start check while restricted, use the owner's network.
+**Which digest to restore.** Use the full references in "Current owner-restricted release".
+
+- **Current dual-mode release:** `...@sha256:3b5c71e1...cbf85`, accepted on revision
+ `0000004` (Step 55). Keep this image if restoring owner-only ingress or disabling
+ ingress is sufficient.
+- **Owner-restricted rollback baseline:** `...@sha256:e71c1218...7a58`, accepted with
+ both modes on revision `0000003` in Step 52. That revision identifies the historical
+ deployment. Record and verify the actual ready revision after redeployment.
+- **Step 32 historical image:** `...@sha256:086a4f0d...` predates LIVE BYOK and is
+ suitable only as OFFLINE historical evidence.
+
+**Verify OFFLINE, then restore both modes.** `Set-DemoSpec` omits the BYOK flag for
+either digest. While restricted, run Step 5 with `$ExpectByok` unset or false. Verify
+the deployed digest and actual ready revision, the OFFLINE browser checklist, and
+owner-only ingress. After separate authorization, use "Owner-restricted hosted
+enablement" to restore the BYOK flag. Record the new ready revision, rerun Step 5
+with `$ExpectByok = $true`, and verify hosted Validate, Ask, Agent and Orchestration,
+Clear Credentials and server-side revocation, and End LIVE Session back to OFFLINE.
+Use the authorized tester's own Azure resources through the BYOK form. Run Step 7
+from the owner's network. Until those checks pass, record recovery as partial.
+
+Keep `e71c1218` owner-restricted. Public activation requires independent acceptance of
+the exact then-deployed release, the Step 6 prerequisites and separate explicit
+authorization.
 
 **Teardown:** delete the dedicated app first, then the environment. Verify the exact
 names, subscription and group before deleting, and stop if other workloads use the
@@ -860,12 +918,13 @@ must not be replaced by a weaker check.
 | 1 | LIVE-01 implementation, independent review and reciprocal acceptance | Done (Step 46.2) |
 | 2 | Local real LIVE verification (below) | Done: 4 of 4 (Steps 41 and 47) |
 | 3 | Release documentation acceptance | Done (Step 48.2) |
-| 4 | Private Git release of the combined UI-01 and LIVE-01 candidate | Pending |
-| 5 | One immutable image build and private GHCR publication (Private GHCR, above) | Pending |
-| 6 | Update the existing app to the new digest with `Set-DemoSpec -Operation update`, owner-only rule kept | Pending |
-| 7 | Hosted OFFLINE checks (Step 5, browser checklist, Step 7) and personal hosted verification | Pending |
-| 8 | Optional owner-restricted BYOK enablement and hosted real LIVE verification (below) | Pending; separate authorization |
-| 9 | Keep the BYOK flag, repeat Step 5 with `$ExpectByok = $true` on the independently accepted image, then public activation through Step 6 under the acceptance contract, with separate approval. | Pending |
+| 4 | Private Git release of the combined UI-01 and LIVE-01 candidate | Done (commit `a83d8a3`, 16 paths). Later releases: `5b4b76f`, the per-caller release `e46974d` (Step 54) and the guard correction `4c1b3db` (Step 57) |
+| 5 | One immutable image build and private GHCR publication (Private GHCR, above) | Done. Current image `3b5c71e1...` from `e46974d` (Step 54). `4c1b3db` built no image |
+| 6 | Update the existing app to the new digest, owner-only rule kept | Done. Revision `0000003` (Step 52), then revision `0000004` (Step 54) |
+| 7 | Hosted OFFLINE checks (Step 5, browser checklist, Step 7) and personal hosted verification | Done on `0000004` (Step 54). Scale-to-zero was demonstrated and cold start measured |
+| 8 | Optional owner-restricted BYOK enablement and hosted real LIVE verification (below) | Done. BYOK accepted in Step 52. Hosted LIVE 4 of 4 plus revocation in Step 54. Independent acceptance in Step 55. O1 and forwarding fields in Steps 56 and 56.0.2. Terminal ACCEPT in Step 56.1 |
+| 9 | Keep the BYOK flag, repeat Step 5 with `$ExpectByok = $true` on the independently accepted image, then public activation through Step 6 under the acceptance contract, with separate approval. | **Pending.** The corrected guard is published (`4c1b3db`). Waiting on O3 (cost tolerance and alert monitoring), O4 (residual-risk acceptance) and O5 (separate activation approval) |
+| 10 | Post-activation verification: browser checklist from another network, Step 7, and budget-alert monitoring | Pending; after row 9 |
 
 ### Enhanced release procedure [D2; each stage separately authorized]
 
@@ -967,8 +1026,10 @@ must not be replaced by a weaker check.
 **Rollback or suspension:**
 
 - The kill switch and "Restore or roll back" are in Step 8.
-- The last known good digest is the Step 32 image in "Existing hosted deployment". After
-  a rollback, repeat Steps 5 and 7 while restricted.
+- The current accepted dual-mode image is `3b5c71e1...` (revision `0000004`). The
+  owner-restricted rollback baseline is `e71c1218...` (revision `0000003`, Step 52).
+  The Step 32 image is historical OFFLINE-only evidence. Follow Step 8 for immediate
+  containment, owner-restricted image restoration, and verification of both modes.
 
 **Credential rotation and teardown:** follow "Rotation, expiry and pull failure" and Step 8.
 Revoke any publisher token after publication. Revoke the pull token after teardown.
@@ -1005,8 +1066,13 @@ input-token usage separately before any billable run.
   - 8 provider calls, derived from the code paths.
   - Revocation explicitly acknowledged.
 
-Cumulative: **4 of 4**. Token usage and billed cost were not measured. No hosted LIVE run
-has taken place.
+Cumulative: **4 of 4**. Token usage and billed cost were not measured.
+
+**Hosted LIVE (owner-restricted, Step 54):** on revision `0000004` the human ran Validate,
+Ask, Agent and Orchestration once each against their own Azure resources, and all four
+passed. Clear Credentials revoked the authorization on the server, and End LIVE Session
+returned the UI to OFFLINE. There were no retries. Token usage and billed cost were
+not measured.
 
 ### Owner-restricted hosted enablement [D2; separately authorized]
 

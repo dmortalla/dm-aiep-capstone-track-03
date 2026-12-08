@@ -41,8 +41,9 @@ The results below come from different kinds of evidence. Keep them separate.
 | A. Deterministic OFFLINE | The reproducible OFFLINE demo uses local deterministic providers and sample documents. | Verified |
 | B. Controlled synthetic provider | A socket-level Azure simulator exercising the LIVE BYOK transport and controls. | Verified, but this is not real Azure evidence |
 | C. Actual local Azure LIVE | Real Azure AI Search and Azure OpenAI calls through the local app, with credentials entered by the human only. | **4 of 4 accepted**: Validate, Ask, Agent, Orchestration |
-| D. Existing hosted deployment | An owner-restricted Azure Container Apps deployment of an **earlier** OFFLINE build (D1 image, commit `6c771b3`). | Deployed; not public |
-| E. Enhanced hosted release | Publishing and deploying this enhanced candidate (UI-01 and LIVE-01), then hosted acceptance. | **Pending** |
+| D. Hosted dual-mode release | The owner-restricted Azure Container Apps deployment of release `e46974d` (image `3b5c71e1...`, revision `0000004`). It covers hosted OFFLINE workflows, hosted LIVE with the human's own Azure resources, revocation, and human UI acceptance. | **Accepted, owner-restricted** (Step 54; independently accepted in Step 55) |
+| E. Hosted security and operations | Per-caller limits across sessions and separate budgets for two networks. Forwarding-header handling. Second-network denial, HTTPS-only routing and no public API route. Scale-to-zero and cold start. | **Accepted** (Steps 54, 56, 56.0.2, 56.1) |
+| F. Public activation | Removing the owner-only ingress rule through the guarded runbook Step 6. | **Not performed; not authorized** |
 
 Accepted actual LIVE Orchestration result (local run, refund-policy question):
 
@@ -58,11 +59,21 @@ historical assumptions. Actual token usage and billed cost remain unverified. Th
 session ended in OFFLINE after credentials were cleared and server-side revocation
 was explicitly acknowledged.
 
+Hosted LIVE acceptance (Step 54, owner-restricted revision `0000004`): Validate, Ask,
+Agent and Orchestration each passed once against the human's own Azure resources. Ask,
+Agent and Orchestration returned the same cited refund answer. Clear Credentials revoked the authorization on the
+server, and End LIVE Session returned the app to OFFLINE. Token usage and billed cost
+were not measured.
+
 What this does **not** claim:
 
-- The enhanced candidate is not yet deployed, and anonymous public access is not active.
-- Public LIVE BYOK is not authorized. The intended anonymous experience is the OFFLINE
-  demonstration.
+- **Public access is not active.** The app is reachable only from the owner's network
+  (one owner-only ingress rule). Public activation needs the owner's decisions on
+  hosting cost (O3) and residual risk (O4), plus a separate explicit activation approval
+  (O5).
+- Anonymous visitors never get owner-funded Azure AI. The Offline Demo needs no
+  credentials. LIVE runs only on the visitor's own Azure resources, and the visitor
+  pays for it.
 - The model is untrusted, and its output is not guaranteed to meet the grounding
   contract. When it does not, the answer is withheld (fail closed).
 - Production readiness, including governance (C07), is not complete.
@@ -159,7 +170,8 @@ back. Install the app dependencies with
 ```
 
 Run both commands from the repository root after the editable install above. For Docker and Azure Container Apps, see
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Step 32 recorded an earlier OFFLINE build deployed with owner-only access. Enhanced deployment remains pending. For the verified state of
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). The dual-mode release (commit `e46974d`) is deployed
+with owner-only access, and public activation has not been performed. For the verified state of
 each milestone, see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 ### Streamlit reviewer UI (UI-01)
@@ -191,22 +203,33 @@ extractive.
 ### Public recruiter demo (D1)
 
 `KNOWLEDGE_RAG_PUBLIC_DEMO=true` (the container image default) enables the sample-only
-application policy. Anonymous access requires a separately authorized ingress change
-with `KNOWLEDGE_RAG_BYOK_ENABLED` absent. The server enforces OFFLINE mode, refuses caller-supplied
-documents, preloads the approved samples, and applies a request-rate budget. The UI says
-that answers are deterministic, not live Azure AI output. The image is published only to
+application policy. The server enforces OFFLINE mode for the demo, refuses
+caller-supplied documents, preloads the approved samples, and applies request-rate and
+per-caller budgets. The UI says that Offline Demo answers are deterministic, not live
+Azure AI output. The hosted release also sets `KNOWLEDGE_RAG_BYOK_ENABLED=true`, so
+visitors can choose LIVE with their own keys (below). Anonymous access needs a
+separately authorized ingress change through the guarded runbook Step 6, which requires
+that flag together with every other condition of the public activation acceptance
+contract. The image is published only to
 a **private** GHCR package and deployed by digest to Azure Container Apps. See
 [docs/PUBLIC_DEMO_SECURITY.md](docs/PUBLIC_DEMO_SECURITY.md) for the security and cost
 model and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the D2 procedure.
 
 ### Dual-mode operation: OFFLINE Demo and LIVE Azure AI (LIVE-01)
 
-The UI offers two execution modes. **OFFLINE Demo** is the default: anonymous,
+The UI offers two execution modes. **Offline Demo** is the default: credential-free,
 deterministic, approved samples only, and no paid calls. **LIVE Azure AI** (bring your own
 keys) appears only when the backend runs with `KNOWLEDGE_RAG_BYOK_ENABLED=true`. That flag
 defaults to `false`, and any malformed value leaves it off. It is a deployment switch, not
-user authentication. Any hosted enablement is owner-restricted only. Anonymous public
-LIVE is **not** available, and the public-activation runbook removes the flag first.
+user authentication. The hosted release keeps it enabled behind the owner-only ingress
+rule. If public activation is later authorized, Step 6 keeps the flag. Visitor-funded
+LIVE is then available, and Offline Demo remains the default.
+
+In the public demo, each caller is limited by the address the Azure ingress observes:
+40 actions per minute in either mode, and for LIVE, 10 operations per minute, 60 per
+hour and one in flight.
+These limits fail closed. Clear Credentials and End LIVE Session stay available after a
+limit is reached.
 
 In LIVE mode you supply your own connection. Every LIVE request builds a fresh read-only
 pipeline from it, and the app never uses its owner's `AZURE_*` settings.
@@ -252,7 +275,8 @@ risks are described in [docs/PUBLIC_DEMO_SECURITY.md](docs/PUBLIC_DEMO_SECURITY.
 simulator and controlled browser runs (evidence class B). Actual local Azure LIVE
 acceptance is **4 of 4** (class C). Validate, Ask and Agent passed first. Orchestration
 passed after two earlier withheld results and the generation-contract correction.
-The exact citation-parser rejection in Step 45A remains undetermined. Hosted LIVE BYOK has never been enabled.
+The exact citation-parser rejection in Step 45A remains undetermined. Hosted LIVE BYOK
+then passed 4 of 4 on the owner-restricted deployment (Step 54).
 
 ## Azure configuration requirements
 
@@ -480,8 +504,18 @@ Everything below is either untested or known to be missing.
   test (C01 Steps 15 to 15.3). The LIVE-01 BYOK path passed actual local Azure
   Validate, Ask, Agent and Orchestration on one index and one pair of deployments
   (`text-embedding-3-small`, `gpt-4.1-nano`). Other provider scenarios are
-  checked against fakes or the socket-level simulator. Hosted LIVE has never been run.
-  Token usage and billed cost were not measured.
+  checked against fakes or the socket-level simulator. Hosted LIVE passed once per
+  operation on the owner-restricted deployment (Step 54). Token usage and billed cost
+  were not measured.
+- **Hosting cost can exceed the budget.** The USD 10 monthly Azure budget sends alerts
+  without stopping spending. The 0-to-1 replica range and per-container CPU and memory
+  limits bound compute capacity. Total Azure charges can still vary. Scale-to-zero was
+  demonstrated about 5.5 minutes after activity, and the measured cold start took about
+  57 seconds to a usable UI. A later check found one replica running about 11 minutes
+  after the last known activity. The cause was unconfirmed. An open browser tab can
+  keep a replica running. The historical estimate for a continuously running replica is about
+  USD 0.081 per active hour, or about USD 58.32 per 30-day month before applicable
+  grants. This is an estimate, not a billed amount or an upper bound.
 - **`min_score` is backend-specific.** The default of `0.1` is tuned for the local cosine
   double. Azure AI Search scores use a different scale and need calibrating.
 - **Authentication uses API keys only.** There is no Microsoft Entra ID / managed identity,
