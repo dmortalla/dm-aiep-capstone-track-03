@@ -5,6 +5,61 @@
 Developed from Techademy AI Engineering program requirements (Module 11, Track 3
 capstone). Independent implementation, engineering enhancements, and deployment.
 
+Darrell Mortalla · Independent AI Engineering ·
+[GitHub](https://github.com/dmortalla) ·
+[LinkedIn](https://www.linkedin.com/in/darrell-mortalla-77857012a) ·
+[Portfolio](https://dmortalla.dev)
+
+## Reviewer guide
+
+**Public demo:** <https://ca-taie-m11-t3-demo.livelysmoke-66bd643b.centralus.azurecontainerapps.io>
+(no sign-in, no credentials). If the app has scaled to zero, the first load takes about
+a minute.
+
+A five-minute review:
+
+1. The app opens in the **Offline Demo**, the credential-free default. Look for the
+   **Public demo** notice and the **Offline deterministic evidence** badge.
+2. **Ask**: run the default refund question. Expect "Customers may request a full refund
+   within 30 days of purchase. [1]", citing `refund_policy.md`.
+3. **Agent**, then **Orchestration**: expect `final_answer` with 1 tool call, then
+   `verified_answer` with the retrieval and verification roles.
+4. **Evaluation**: expect 10 cases, 8 passed and 2 documented known limitations.
+5. Optional: select **LIVE Azure AI** to see the bring-your-own-key form and its
+   disclosure. LIVE runs only on your own Azure resources, at your cost. You can click
+   **Validate Connection** without entering anything to see the consent gate.
+
+The public deployment runs the accepted release `e46974d` (Step 60). The C07 branded
+interface in this repository (approved DM AI Engineering artwork and the Module 10
+theme) has been verified locally. It is not deployed yet: it needs independent
+acceptance and a separate release authorization.
+
+### Course deliverables
+
+The Module 11 requirements come from an owner-supplied transcription of the course
+page. That transcription has not been independently reconciled against the original
+course image.
+
+| Course deliverable | Where |
+|---|---|
+| End-to-end AI platform | This repository and the public demo above |
+| Architecture diagrams | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Evaluation report | [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md) |
+| Deployment documentation | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), with the security model in [docs/PUBLIC_DEMO_SECURITY.md](docs/PUBLIC_DEMO_SECURITY.md) |
+| Demo presentation | [docs/DEMO_PRESENTATION.pptx](docs/DEMO_PRESENTATION.pptx) (12 slides with speaker notes) and the live script [docs/DEMO_PRESENTATION.md](docs/DEMO_PRESENTATION.md) |
+| GitHub repository | This private repository |
+| Production readiness checklist | [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md) |
+
+| Course topic | Implementation |
+|---|---|
+| Production-grade RAG system | C01: `pipeline.py`, `ingestion.py`, `azure.py` |
+| Tool-using AI agents with harness controls | C02: `agent.py` (allowlisted tools, step budget; the app uses the deterministic planner) |
+| Multi-agent orchestration | C03: `orchestration.py` (retrieval role, then a deterministic non-LLM verifier role) |
+| Evaluation & observability pipelines | C04: `evaluation.py` (10 deterministic cases with sanitized traces; no runtime telemetry export) |
+| MCP integrations | C05: `mcp.py` (read-only local stdio server, not hosted) |
+| Deployment infrastructure | `Dockerfile`, private GHCR, Azure Container Apps, guarded runbook |
+| Security & governance layer | `service.py`, `byok.py`, `api.py`, the activation acceptance contract, human authorization gates |
+
 ## The problem
 
 Enterprise knowledge sits in policies, handbooks and guides. People need answers they
@@ -41,9 +96,10 @@ The results below come from different kinds of evidence. Keep them separate.
 | A. Deterministic OFFLINE | The reproducible OFFLINE demo uses local deterministic providers and sample documents. | Verified |
 | B. Controlled synthetic provider | A socket-level Azure simulator exercising the LIVE BYOK transport and controls. | Verified, but this is not real Azure evidence |
 | C. Actual local Azure LIVE | Real Azure AI Search and Azure OpenAI calls through the local app, with credentials entered by the human only. | **4 of 4 accepted**: Validate, Ask, Agent, Orchestration |
-| D. Hosted dual-mode release | The owner-restricted Azure Container Apps deployment of release `e46974d` (image `3b5c71e1...`, revision `0000004`). It covers hosted OFFLINE workflows, hosted LIVE with the human's own Azure resources, revocation, and human UI acceptance. | **Accepted, owner-restricted** (Step 54; independently accepted in Step 55) |
+| D. Hosted dual-mode release | The Azure Container Apps deployment of release `e46974d` (image `3b5c71e1...`, revision `0000004`), verified while owner-restricted. It covers hosted OFFLINE workflows, hosted LIVE with the human's own Azure resources, revocation, and human UI acceptance. | **Accepted** (Step 54; independently accepted in Step 55) |
 | E. Hosted security and operations | Per-caller limits across sessions and separate budgets for two networks. Forwarding-header handling. Second-network denial, HTTPS-only routing and no public API route. Scale-to-zero and cold start. | **Accepted** (Steps 54, 56, 56.0.2, 56.1) |
-| F. Public activation | Removing the owner-only ingress rule through the guarded runbook Step 6. | **Not performed; not authorized** |
+| F. Public activation | Removing the owner-only ingress rule through the guarded runbook Step 6, after the human's O3, O4 and O5 decisions. | **Active and accepted** (Step 60, 2026-12-08; human acceptance from an independent cellular network) |
+| G. C07 branded candidate | Approved artwork and the Module 10 theme, verified locally in a browser at 375 to 3440 px | **Local only; not deployed** (Step 62; independent review pending) |
 
 Accepted actual LIVE Orchestration result (local run, refund-policy question):
 
@@ -67,16 +123,19 @@ were not measured.
 
 What this does **not** claim:
 
-- **Public access is not active.** The app is reachable only from the owner's network
-  (one owner-only ingress rule). Public activation needs the owner's decisions on
-  hosting cost (O3) and residual risk (O4), plus a separate explicit activation approval
-  (O5).
+- **Not an enterprise production service.** The public deployment is a cost-bounded
+  demonstration with at most one replica and no runtime telemetry export. The USD 10
+  monthly budget sends alerts and does not cap spending. Public access is an accepted
+  operational risk (O3, O4). See
+  [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md).
 - Anonymous visitors never get owner-funded Azure AI. The Offline Demo needs no
   credentials. LIVE runs only on the visitor's own Azure resources, and the visitor
   pays for it.
 - The model is untrusted, and its output is not guaranteed to meet the grounding
   contract. When it does not, the answer is withheld (fail closed).
-- Production readiness, including governance (C07), is not complete.
+- Production readiness is assessed item by item, with MET, PARTIAL and NOT MET
+  dispositions, in [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md). C07
+  closeout is awaiting independent review.
 
 Milestone history and the remaining release steps are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
@@ -170,14 +229,19 @@ back. Install the app dependencies with
 ```
 
 Run both commands from the repository root after the editable install above. For Docker and Azure Container Apps, see
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). The dual-mode release (commit `e46974d`) is deployed
-with owner-only access, and public activation has not been performed. For the verified state of
-each milestone, see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). The dual-mode release (commit `e46974d`) has been
+publicly active since Step 60. For the verified state of each milestone, see
+[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 ### Streamlit reviewer UI (UI-01)
 
 The UI has five sections: Knowledge, Ask, Agent, Orchestration and Evaluation. It
-shows the project title, subtitle and attribution. Every result carries an evidence
+shows the project title, subtitle and attribution. In the C07 candidate it also carries
+the approved DM AI Engineering identity, matching Modules 7 and 10: the header artwork,
+the favicon, and a footer with the logo and the author's GitHub, LinkedIn and Portfolio
+links. These are rendered from local copies in `assets/` with native Streamlit
+elements, under the Module 10 dark theme in `.streamlit/config.toml`. No custom HTML,
+CSS or JavaScript is used. Every result carries an evidence
 badge (OFFLINE or LIVE) and renders model and source text as plain text, never as
 Markdown or HTML. The citation table lists the marker, source and chunk index for each
 verified citation. In the LIVE panel, a "How to connect" note comes before the first
@@ -207,10 +271,10 @@ application policy. The server enforces OFFLINE mode for the demo, refuses
 caller-supplied documents, preloads the approved samples, and applies request-rate and
 per-caller budgets. The UI says that Offline Demo answers are deterministic, not live
 Azure AI output. The hosted release also sets `KNOWLEDGE_RAG_BYOK_ENABLED=true`, so
-visitors can choose LIVE with their own keys (below). Anonymous access needs a
-separately authorized ingress change through the guarded runbook Step 6, which requires
-that flag together with every other condition of the public activation acceptance
-contract. The image is published only to
+visitors can choose LIVE with their own keys (below). Anonymous access was
+enabled by a separately authorized ingress change through the guarded runbook Step 6
+(Step 60). Step 6 requires that flag together with every other condition of the public
+activation acceptance contract. The image is published only to
 a **private** GHCR package and deployed by digest to Azure Container Apps. See
 [docs/PUBLIC_DEMO_SECURITY.md](docs/PUBLIC_DEMO_SECURITY.md) for the security and cost
 model and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the D2 procedure.
@@ -221,9 +285,8 @@ The UI offers two execution modes. **Offline Demo** is the default: credential-f
 deterministic, approved samples only, and no paid calls. **LIVE Azure AI** (bring your own
 keys) appears only when the backend runs with `KNOWLEDGE_RAG_BYOK_ENABLED=true`. That flag
 defaults to `false`, and any malformed value leaves it off. It is a deployment switch, not
-user authentication. The hosted release keeps it enabled behind the owner-only ingress
-rule. If public activation is later authorized, Step 6 keeps the flag. Visitor-funded
-LIVE is then available, and Offline Demo remains the default.
+user authentication. The public release keeps it enabled (Step 6 requires the flag), so
+visitor-funded LIVE is available, and the Offline Demo remains the default.
 
 In the public demo, each caller is limited by the address the Azure ingress observes:
 40 actions per minute in either mode, and for LIVE, 10 operations per minute, 60 per

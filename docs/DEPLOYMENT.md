@@ -4,14 +4,22 @@
 > - The D1 image was published and the owner-restricted D2 app was created (Step 32,
 >   2026-11-24).
 > - The dual-mode public-readiness release (commit `e46974d`, image `3b5c71e1...`,
->   revision `ca-taie-m11-t3-demo--0000004`) is deployed **owner-restricted** (Step 54).
->   Its hosted OFFLINE and LIVE acceptance are recorded in Step 54, and Step 55 accepted
->   it independently. See "Current owner-restricted release" below.
+>   revision `ca-taie-m11-t3-demo--0000004`) was deployed owner-restricted (Step 54) and
+>   has been **public** since Step 60. Its hosted OFFLINE and LIVE acceptance are
+>   recorded in Step 54, and Step 55 accepted it independently. See "Current public
+>   release" below.
 > - The corrected Step 6 budget guard was published in commit `4c1b3db` (Step 57). That
 >   commit changes only this document and a test. It built no image and created no
 >   revision.
-> - Public activation (Step 6) has **not** been performed and is **not authorized**. The
->   human decisions O3, O4 and O5 are outstanding.
+> - **Public activation was performed on 2026-12-08 (Step 60).** The human authorized
+>   it (O3, O4, O5). It ran in one fresh shell through Step 0, Step 5 with
+>   `$ExpectByok = $true`, and Step 6, whose three confirmations were typed by the human.
+>   The only Azure change was removing the `owner-preflight` rule. Revision `0000004`
+>   and image `3b5c71e1...` are unchanged, and the human accepted the public demo from
+>   an independent cellular network.
+> - The C07 branded candidate (approved artwork and the Module 10 theme) exists in this
+>   repository only. It is **not built, published or deployed**. See "C07 branded
+>   release" under "Enhanced release procedure".
 >
 > Every step marked **[D2]** needs explicit human authorization first. This includes
 > registry credentials, image publication, cloud changes, deployment, public ingress,
@@ -19,31 +27,33 @@
 > [PUBLIC_DEMO_SECURITY.md](PUBLIC_DEMO_SECURITY.md). Milestone status is in
 > [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-## Current owner-restricted release
+## Current public release
 
-These values come from the Step 54 release evidence and the Step 55 and Step 56.1
-independent reviews. The last read-only check was Step 56.1 (2026-12-07). They are not
-a live inspection, so confirm the current state read-only before relying on them.
+These values come from the Step 54 release evidence, the Step 55 and Step 56.1
+independent reviews, and the Step 60 activation record. The last read-only check was
+Step 60 (2026-12-08T18:41:33Z). They are not a live inspection, so confirm the current
+state read-only before relying on them.
 
 | Item | Value |
 |---|---|
-| Owner-restricted URL | <https://ca-taie-m11-t3-demo.livelysmoke-66bd643b.centralus.azurecontainerapps.io> |
+| Public URL | <https://ca-taie-m11-t3-demo.livelysmoke-66bd643b.centralus.azurecontainerapps.io> |
 | Application release commit | `e46974d1c6db323e4a5373772c0c87ac9bfcee1a`, candidate binding `8d1646da96df8997b0496ac75a15cf78` (Steps 53.2 and 54) |
 | Image (both containers) | `ghcr.io/dmortalla/knowledge-rag@sha256:3b5c71e1ea2d8de769b5edb3d961b3698f3ca3495502baac639c61d4d86cbf85` (private GHCR) |
 | Revision | `ca-taie-m11-t3-demo--0000004`, sole active revision, 100 percent traffic |
-| Configuration | `KNOWLEDGE_RAG_MODE=offline`, `KNOWLEDGE_RAG_PUBLIC_DEMO=true`, `KNOWLEDGE_RAG_BYOK_ENABLED=true`; no owner AI credentials; one `owner-preflight` /32 Allow rule; Consumption, 0 to 1 replicas; `ghcr-pull-token` the only secret |
+| Configuration | `KNOWLEDGE_RAG_MODE=offline`, `KNOWLEDGE_RAG_PUBLIC_DEMO=true`, `KNOWLEDGE_RAG_BYOK_ENABLED=true`; no owner AI credentials; no ingress access-restriction rules (public since Step 60; the `owner-preflight` /32 rule was removed); Consumption, 0 to 1 replicas; `ghcr-pull-token` the only secret |
 | Hosted acceptance (Step 54) | OFFLINE workflows; LIVE Validate, Ask, Agent and Orchestration with the human's own Azure resources; Clear Credentials with server-side revocation; End LIVE Session back to OFFLINE; human UI acceptance |
 | Security verification | Per-caller limits enforced across sessions. Forged and prefixed forwarding headers ignored (Step 54). Repeated forwarding fields consume the owner's budget (Step 56.0.2). Two networks have separate caller budgets (O1, Step 56). Second-network denial observed. HTTP redirects to HTTPS, there is no public FastAPI route and port 8000 is unreachable. |
 | Independent acceptance | Step 55 accepted the exact commit, image and revision (O2 closed). Step 56.1 accepted the activation preflight (terminal ACCEPT). |
 | Activation guard | Corrected Step 6 budget guard published in commit `4c1b3dbd488d050e946a46ff41b32a0ae0306e1b`, binding `b18c1050f40f12135b366da24d48eac4` (Step 57). It is documentation and tests only, with no new image or revision. |
 | Scaling observations | Scale-to-zero was demonstrated about 5.5 minutes after the last activity (Step 54). Cold start took 54.9 seconds to an HTTPS response and about 57 seconds to a usable UI. Later, one replica was seen running about 11 minutes after the last known activity (Step 56.1); its cause is not proven. Scale-down to zero is therefore demonstrated but not guaranteed. |
 | Rollback target (owner-restricted only) | Historical revision `ca-taie-m11-t3-demo--0000003`, image `ghcr.io/dmortalla/knowledge-rag@sha256:e71c1218c3e8ac2ee763d4d7bb57951b8211a9be63aa581f342c8d68ab0f7a58`. This is the dual-mode baseline accepted in Step 52. It was built before the per-caller admission release `e46974d`, and it has no independent acceptance for public activation. See "Rollback or suspension". |
-| Public activation | Not performed. Not authorized. |
+| Public activation | Performed and accepted (Step 60, 2026-12-08). The only mutation was removing the `owner-preflight` rule. The Step 6 guards all passed. Agent checks from the owner network: HTTPS health, HTTP 301 to HTTPS, no FastAPI route, port 8000 unreachable, OFFLINE Ask, the LIVE form and consent gate. Human acceptance came from an independent cellular network. Step 7 was not repeated after activation. |
+| Restoring owner-only access | Re-add the exact `owner-preflight` Allow rule for the owner's `/32`, or use the Step 8 kill switch for full containment |
 
 ## Existing hosted deployment (historical record)
 
 These values were recorded at deployment time (Step 32). They describe the earlier
-OFFLINE-only D1 deployment and are superseded by "Current owner-restricted release"
+OFFLINE-only D1 deployment and are superseded by "Current public release"
 above. Do not use them as the current state or as a rollback target for the dual-mode
 release.
 
@@ -855,7 +865,7 @@ $Fqdn = az containerapp show --name $App --resource-group $Rg --query properties
 if (-not $Fqdn) { throw 'Ingress hostname is missing.' }
 ```
 
-**Which digest to restore.** Use the full references in "Current owner-restricted release".
+**Which digest to restore.** Use the full references in "Current public release".
 
 - **Current dual-mode release:** `...@sha256:3b5c71e1...cbf85`, accepted on revision
  `0000004` (Step 55). Keep this image if restoring owner-only ingress or disabling
@@ -923,8 +933,9 @@ must not be replaced by a weaker check.
 | 6 | Update the existing app to the new digest, owner-only rule kept | Done. Revision `0000003` (Step 52), then revision `0000004` (Step 54) |
 | 7 | Hosted OFFLINE checks (Step 5, browser checklist, Step 7) and personal hosted verification | Done on `0000004` (Step 54). Scale-to-zero was demonstrated and cold start measured |
 | 8 | Optional owner-restricted BYOK enablement and hosted real LIVE verification (below) | Done. BYOK accepted in Step 52. Hosted LIVE 4 of 4 plus revocation in Step 54. Independent acceptance in Step 55. O1 and forwarding fields in Steps 56 and 56.0.2. Terminal ACCEPT in Step 56.1 |
-| 9 | Keep the BYOK flag, repeat Step 5 with `$ExpectByok = $true` on the independently accepted image, then public activation through Step 6 under the acceptance contract, with separate approval. | **Pending.** The corrected guard is published (`4c1b3db`). Waiting on O3 (cost tolerance and alert monitoring), O4 (residual-risk acceptance) and O5 (separate activation approval) |
-| 10 | Post-activation verification: browser checklist from another network, Step 7, and budget-alert monitoring | Pending; after row 9 |
+| 9 | Keep the BYOK flag, repeat Step 5 with `$ExpectByok = $true` on the independently accepted image, then public activation through Step 6 under the acceptance contract, with separate approval. | Done (Step 60, 2026-12-08). O3, O4 and O5 authorized. Steps 0, 5 and 6 passed in one fresh shell, and the only mutation was removing the `owner-preflight` rule |
+| 10 | Post-activation verification: browser checklist from another network, Step 7, and budget-alert monitoring | Done in part (Step 60): bounded checks and human acceptance from an independent cellular network. Step 7 was not repeated (the Step 54 measurements stand). Budget-alert monitoring is ongoing under O3 |
+| 11 | C07 branded release (approved artwork, Module 10 theme) | **Not started.** The candidate is in the repository only. It needs independent acceptance and separate release authorization; see "C07 branded release" below |
 
 ### Enhanced release procedure [D2; each stage separately authorized]
 
@@ -1025,7 +1036,7 @@ must not be replaced by a weaker check.
 
 **Rollback or suspension:**
 
-- The kill switch and "Restore or roll back" are in Step 8.
+- The kill switch and "Restore the owner-restricted image" are in Step 8.
 - The current accepted dual-mode image is `3b5c71e1...` (revision `0000004`). The
   owner-restricted rollback baseline is `e71c1218...` (revision `0000003`, Step 52).
   The Step 32 image is historical OFFLINE-only evidence. Follow Step 8 for immediate
@@ -1033,6 +1044,43 @@ must not be replaced by a weaker check.
 
 **Credential rotation and teardown:** follow "Rotation, expiry and pull failure" and Step 8.
 Revoke any publisher token after publication. Revoke the pull token after teardown.
+
+#### C07 branded release [not started; each stage separately authorized]
+
+The C07 candidate changes only the presentation and its packaging: `streamlit_app.py`,
+the theme in `.streamlit/config.toml`, three approved artwork files under `assets/`,
+and one `COPY` line in the `Dockerfile`. No backend, provider, limit or security logic
+changes. It still needs a new immutable image, so it follows the release order above.
+It uses only the accepted procedures in this document. Nothing here adds a command.
+
+1. **Independent acceptance** of the exact C07 candidate: file manifest and binding,
+   quality gates and the responsive browser checks.
+2. **Private Git publication** of exactly the accepted paths, fast-forward to private
+   `main`, then verify the remote ref.
+3. **One image build and private GHCR publication** from that commit ("Publication
+   [D2, human-run]", with `$ApprovedCommit` set to the C07 commit). Verify the digest
+   and that an anonymous manifest request is refused.
+4. **Independent acceptance of the exact image digest** (acceptance contract
+   condition 11), including that `/app/assets/*.png` match the approved hashes.
+5. **Redeployment through the accepted path.** In one fresh shell, run Step 0
+   (`$PreflightOperation = 'update'`, new `$ImageRef`), then `Set-DemoSpec -Operation
+   update`. **This re-applies the owner-only rule and omits the BYOK flag, so public
+   access is withdrawn until step 7.** Then run Step 5 with `$ExpectByok` unset,
+   "Owner-restricted hosted enablement" to restore the BYOK flag, and Step 5 with
+   `$ExpectByok = $true`. Check branding in both modes from the owner network.
+6. **Human visual acceptance** of the branded UI at mobile, desktop and ultra-wide sizes.
+7. **Public re-activation** through Step 6 with the human's three confirmations and the
+   new digest, then the bounded post-activation checks and an independent-network check.
+8. **Docs-only commit** recording the new digest, revision and acceptance in
+   README.md, PROJECT_STATUS.md and this document. Docs are not in the image.
+
+Why not swap the image in place while the app is public? It would expose an image that
+had not been accepted under the contract, and it would need new, unreviewed runbook
+commands. The accepted path costs a short owner-only window instead.
+
+Rollback: the kill switch (Step 8) for containment. Otherwise restore `3b5c71e1...`
+(publicly accepted, revision `0000004`) by the same stages 5 to 7. No new
+infrastructure, resource change or owner-funded AI is involved.
 
 ### Local real LIVE verification [separately authorized; billable]
 

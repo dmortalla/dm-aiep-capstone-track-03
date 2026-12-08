@@ -1,8 +1,10 @@
 # Security architecture: public demo (D1) and LIVE BYOK (LIVE-01)
 
-The planned public demonstration will let anyone on the internet use the Agentic
-Knowledge Intelligence System without signing in. Step 32 recorded an owner-restricted
-deployment of the earlier build. Public activation remains pending. This document covers:
+The public demonstration lets anyone on the internet use the Agentic Knowledge
+Intelligence System without signing in. It was activated on 2026-12-08 (Step 60) under
+the acceptance contract below, on revision `ca-taie-m11-t3-demo--0000004` (image
+`3b5c71e1...`). Step 32 recorded the earlier owner-restricted deployment. This document
+covers:
 
 - what an anonymous visitor can and cannot do, and where each boundary is enforced;
 - how the optional LIVE BYOK mode handles user credentials;
@@ -308,8 +310,10 @@ budget counts only operations admitted into the in-flight slot.
   - Streamlit's `ip_address` and the API's peer address (the Streamlit container) are
     never used.
 - **Trust assumption.** This relies on documented ingress behavior and on no proxy in
-  front of ingress. It was not verified against forged headers on the hosted app. A
-  CDN or Front Door in front of ingress would invalidate it.
+  front of ingress. On the hosted app, forged and prefixed headers were shown to be
+  ignored (Step 54), repeated forwarding fields consume the owner's own budget
+  (Step 56.0.2), and two networks get separate budgets (Step 56). A CDN or Front Door in
+  front of ingress would still invalidate the assumption.
 - **State.** Callers are stored as truncated HMAC-SHA-256 digests under random
   process-local keys. The public-action and LIVE throttles each track up to 2,048
   caller records. At capacity, each throttle reclaims expired records and refuses
@@ -360,10 +364,12 @@ The model and the retrieved documents are both untrusted.
 4. Private-endpoint, sovereign-cloud and keyless (Entra ID) Azure access are unsupported.
 5. Streamlit's frontend may offer a password manager save prompt despite
    `autocomplete=new-password`.
-6. Real Azure verification of the BYOK path is limited to the local runtime. Validate,
-   Ask, Agent and Orchestration passed against one index and one pair of deployments,
-   with human-only credential entry, clearing and explicit revocation.
-   Hosted BYOK has never been enabled. Token usage and billed cost were not measured.
+6. Real Azure verification of the BYOK path covers one index and one pair of
+   deployments. Validate, Ask, Agent and Orchestration passed locally (Steps 41 and
+   47) and on the hosted owner-restricted revision `0000004` (Step 54, accepted in
+   Step 55), with human-only credential entry, clearing and explicit server-side
+   revocation. Other provider scenarios are covered only by the simulator. Token usage
+   and billed cost were not measured.
 
 ## Verification
 
@@ -376,13 +382,21 @@ Dockerfile settings, and the deployment spec's shape. The accepted C06 tests
 text rendering. `tests/test_byok.py` and the LIVE tests in `tests/test_streamlit_app.py`
 cover the BYOK controls above against a socket-level Azure simulator. This includes the
 watchdog EOF and deadline-abort regressions and citation renumbering with chunk identity.
-They are simulated integration evidence, not real Azure execution. On the accepted
-candidate: Ruff PASS, focused 286 passed, full 730 passed.
+They are simulated integration evidence, not real Azure execution. On the LIVE-01
+candidate (Step 46.2): Ruff PASS, focused 286 passed, full 730 passed. On the deployed
+release `e46974d` (Step 54): Ruff PASS, full 766 passed, targeted 292 passed.
 
 Actual local Azure LIVE (human-entered credentials): Validate, Ask, Agent and
 Orchestration accepted, 4 of 4. Details are in PROJECT_STATUS.md.
 
-Hosted: Step 32 verified the earlier D1 build under owner-restricted ingress.
-Enhanced hosted validation follows DEPLOYMENT.md Step 5. Anonymous activation under
-Step 6 remains pending. It requires the acceptance contract above, including the
-independently accepted image and a separate human authorization.
+Hosted: Step 32 verified the earlier D1 build under owner-restricted ingress. The
+dual-mode release passed hosted OFFLINE and LIVE checks, second-network denial, and the
+per-caller and forwarding-header checks while restricted (Steps 54 to 56.1). Public
+activation through Step 6 was authorized separately and performed in Step 60. All
+contract conditions passed, the only change was removing the owner-only rule, and
+the human accepted the public demo from an independent network.
+
+The C07 presentation candidate (branding and theme only) leaves every control in this
+document unchanged. The no-HTML, no-script UI invariant and the hardened Streamlit
+settings still apply. Before it is deployed, its image must be independently accepted
+under condition 11.

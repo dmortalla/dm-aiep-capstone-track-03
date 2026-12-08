@@ -1,0 +1,107 @@
+# Production readiness checklist
+
+This is the course deliverable **Production readiness checklist** for the Module 11
+Track 3 capstone. Each item is one of:
+
+- **MET**: implemented and verified, with the evidence named;
+- **PARTIAL**: implemented with a stated gap;
+- **NOT MET**: absent, with the reason.
+
+The system is a production-grade **public demonstration**: a hardened, cost-bounded,
+single-replica deployment with a credential-free OFFLINE mode and opt-in,
+visitor-funded LIVE BYOK. It is **not** a production enterprise service. The NOT MET
+items below would need to be closed first.
+
+Evidence references: repository files, tests, and acceptance steps (Step N), which are
+kept as hashed evidence records outside this repository and summarized in
+[PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+Status date: 2026-12-08 (C07 Step 62). Public release: commit `e46974d`, image
+`3b5c71e1...`, revision `ca-taie-m11-t3-demo--0000004`. This is the unbranded UI. The
+C07 branded candidate is not deployed.
+
+## 1. Functionality (CR-D1 end-to-end AI platform)
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| F1 | Ingestion, retrieval and cited answers (C01) | MET | `pipeline.py`; `tests/test_pipeline.py`; live smoke (Steps 15 to 15.3) |
+| F2 | Bounded tool-using agent with allowlist and step budget (C02) | MET | `agent.py`; `tests/test_agent.py`; hosted Agent (Step 54) |
+| F3 | Retrieval and deterministic verification orchestration (C03) | MET | `orchestration.py`; `tests/test_orchestration.py`; LIVE `verified_answer` (Steps 47, 54) |
+| F4 | Deterministic evaluation suite (C04) | MET | [EVALUATION_REPORT.md](EVALUATION_REPORT.md): 10 cases, 8 pass, 2 documented limitations |
+| F5 | MCP server (C05) | PARTIAL | `mcp.py`, `tests/test_mcp.py`: a local stdio server with one read-only tool. It is not hosted and has no network transport. |
+| F6 | Integrated UI and API with OFFLINE and LIVE modes | MET | `streamlit_app.py`, `api.py`, `tests/test_streamlit_app.py`, `tests/test_api.py`; hosted acceptance (Step 54) |
+| F7 | Real Azure AI Search and Azure OpenAI execution | PARTIAL | Local and hosted LIVE 4 of 4 (Steps 41, 47, 54) on one index and one pair of deployments only |
+| F8 | Model output quality | PARTIAL | The verifier fails closed. The model is untrusted, compliance is not guaranteed, and paraphrases are withheld (c04-10). |
+
+## 2. Security
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| S1 | No owner AI credentials in the deployment; no owner-funded anonymous AI | MET | Step 6 guard; Step 60 configuration (no `AZURE_*`, no secretRef) |
+| S2 | Public demo mode lock and sample-only corpus; caller documents refused | MET | `service.py`; `tests/test_public_demo_security.py` |
+| S3 | Session, per-caller, process-wide API and LIVE limits (fail closed) | MET | `byok.py`, `api.py`, `streamlit_app.py`; hosted per-caller checks (Steps 54, 56, 56.0.2) |
+| S4 | BYOK consent, masked keys, session-bound authorization, revocation | MET | `tests/test_byok.py`, `tests/test_streamlit_app.py`; hosted revocation (Step 54) |
+| S5 | LIVE endpoint allowlist, public-address DNS checks, pinned transport, read-only search | MET | `byok.py`; simulator tests (Step 46.2) |
+| S6 | HTTPS only; the API has no public route | MET | Step 60: HTTP 301 to HTTPS, port 8000 unreachable, no FastAPI response, LIVE POST 405 |
+| S7 | Hardened Streamlit (no static serving, viewer toolbar, no error details, XSRF) | MET | `.streamlit/config.toml`; `tests/test_public_demo_security.py` |
+| S8 | Untrusted text rendered as plain text; no custom HTML, CSS or JavaScript | MET | `tests/test_streamlit_app.py::test_app_uses_no_custom_html_scripts_or_credential_inputs` |
+| S9 | Non-root container, digest-pinned base, no secrets in the image | MET | `Dockerfile`; `tests/test_deployment.py` |
+| S10 | Private source and registry | MET | Private GitHub repository; private GHCR, anonymous pull returns 401 (Step 60) |
+| S11 | Microsoft Entra ID or managed identity | NOT MET | API keys only (LIVE uses visitor keys). Out of scope for the demonstration. |
+| S12 | Secret store and automated key rotation | NOT MET | Only one registry pull secret, rotated manually ([DEPLOYMENT.md](DEPLOYMENT.md), "Rotation, expiry and pull failure") |
+| S13 | Content-level prompt-injection detection | NOT MET | The system prompt treats sources as data, and the tool allowlist blocks injected tool calls (c04-07). Nothing filters content. |
+| S14 | Guaranteed memory erasure of visitor keys | NOT MET | A documented residual risk ([PUBLIC_DEMO_SECURITY.md](PUBLIC_DEMO_SECURITY.md)), disclosed to visitors in the LIVE panel |
+
+## 3. Governance
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| G1 | Public activation acceptance contract (12 conditions), enforced by a guarded runbook step | MET | [PUBLIC_DEMO_SECURITY.md](PUBLIC_DEMO_SECURITY.md); DEPLOYMENT.md Step 6; guard fixtures (Steps 56, 56.1, 57) |
+| G2 | Separate human authorization for publication, deployment and activation | MET | O3, O4 and O5 decisions recorded (Step 60) |
+| G3 | Independent technical acceptance of each release | MET | Steps 55, 56.1 and 58.2. The C07 candidate awaits its independent review. |
+| G4 | Residual risks documented and accepted | MET | PUBLIC_DEMO_SECURITY.md "Residual risks"; O4 (Step 60) |
+| G5 | Evidence records with hashes for every accepted step | MET | Project evidence records (outside the repository) |
+| G6 | Automated policy enforcement in CI | NOT MET | There is no CI pipeline. Quality gates are run manually and recorded. |
+
+## 4. Reliability and operations
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| R1 | Health and readiness probes | MET | `/health`, `/ready`, `/_stcore/health`; Step 5 probe checks |
+| R2 | Rollback and kill switch documented and kept ready | MET | DEPLOYMENT.md Step 8 (kill switch, image restore, teardown) |
+| R3 | Scale to zero and cold start measured | PARTIAL | Scale-to-zero about 5.5 minutes after activity, cold start about 57 s to a usable UI (Step 54). Scale-down is not guaranteed: a replica was seen about 11 minutes after activity (Step 56.1). |
+| R4 | High availability (more than one replica, multiple zones) | NOT MET | At most 1 replica, by design, to bound cost |
+| R5 | Retries and backoff for provider calls | NOT MET | Transport errors fail fast as typed errors. LIVE calls are limited, not retried. |
+| R6 | Runtime observability (structured logs, traces, metrics, alerts on errors) | NOT MET | No telemetry export. API access logs are off. LIVE failures report fixed sanitized categories. Evaluation-time traces only (C04). |
+| R7 | Cost monitoring | PARTIAL | USD 10 monthly budget with 3 alerts. It alerts and does not cap spending. Monitoring procedure in Step 60. LIVE token usage and billed cost were not measured. |
+| R8 | Infrastructure-as-code | NOT MET | Resources created and changed through the guarded PowerShell runbook |
+
+## 5. Quality
+
+| # | Item | Status | Evidence |
+|---|---|---|---|
+| Q1 | Lint, compile and automated tests with no network or credentials | MET | Ruff, `compileall`, pytest: 766 passed on the deployed release (Step 54). Step 62 counts are in the C07 builder evidence. |
+| Q2 | UI tests through the real API contract | MET | `tests/test_streamlit_app.py` (Streamlit AppTest over the FastAPI TestClient) |
+| Q3 | Responsive and accessible UI | PARTIAL | Measured browser checks at 375 to 3440 px, keyboard-reachable links, measured contrast of at least 5.2:1 (Step 62). Viewport emulation only, not physical devices. |
+| Q4 | Retrieval and answer-quality benchmark | NOT MET | No labelled dataset, retrieval metrics or answer scoring (EVALUATION_REPORT.md section 7) |
+
+## 6. Documentation (course deliverables)
+
+| # | Deliverable | Status | Location |
+|---|---|---|---|
+| D1 | End-to-end AI platform | MET | Public deployment (Step 60) and this repository |
+| D2 | Architecture diagrams | MET | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| D3 | Evaluation report | MET | [EVALUATION_REPORT.md](EVALUATION_REPORT.md) |
+| D4 | Deployment documentation | MET | [DEPLOYMENT.md](DEPLOYMENT.md) |
+| D5 | Demo presentation | MET | [DEMO_PRESENTATION.pptx](DEMO_PRESENTATION.pptx) and the live script [DEMO_PRESENTATION.md](DEMO_PRESENTATION.md) |
+| D6 | GitHub repository | PARTIAL | Private repository. How academic reviewers get access is a submission-time decision. |
+| D7 | Production readiness checklist | MET | This document |
+
+## Release readiness of the C07 branded candidate
+
+| Gate | Status |
+|---|---|
+| Local implementation and Step 62 verification | Done (builder evidence) |
+| Independent review of the exact candidate | Pending |
+| Private Git publication | Pending separate authorization |
+| Image build, GHCR publication and redeployment | Deferred to separate release authorization ([DEPLOYMENT.md](DEPLOYMENT.md), "C07 branded release") |

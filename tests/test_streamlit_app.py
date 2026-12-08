@@ -7,6 +7,8 @@ service directly.
 """
 
 import ast
+import hashlib
+import re
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
@@ -186,6 +188,88 @@ def test_branding_is_exact_and_separate_from_evidence() -> None:
     # The header context never claims live Azure AI execution.
     header = " ".join(m.value for m in at.markdown)
     assert "LIVE Azure evidence" not in header
+
+
+BRAND_ASSETS = {
+    "brand-header.png": "bdd3afff4bf1d944229f610c9fb2e308ce83cc6cde97d681cb7151fd9f97161b",
+    "ad-astra-logo.png": "6cf855e6f7d2d5155c54475a03c487b3f138cf6c47acb93d2edb0dbcada9f638",
+    "favicon.png": "6c3af6864a10a6f465dc9b106bfd6e6dbf157eeacb74049b394e102895467e87",
+}
+FOOTER_URLS = [
+    "https://github.com/dmortalla",
+    "https://www.linkedin.com/in/darrell-mortalla-77857012a",
+    "https://dmortalla.dev",
+]
+
+
+def test_branding_assets_are_the_approved_local_copies() -> None:
+    """The artwork is byte-identical to the approved Module 7/10 assets and stays local."""
+    for name, digest in BRAND_ASSETS.items():
+        assert hashlib.sha256((ROOT / "assets" / name).read_bytes()).hexdigest() == digest
+    source = (ROOT / "streamlit_app.py").read_text(encoding="utf-8")
+    assert "module-07" not in source and "module-10" not in source
+    assert not re.search(r"st\.image\(\s*[\"']https?:", source)
+
+
+def test_branded_header_footer_and_favicon_render_from_any_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    icons: list[object] = []
+    original = st.set_page_config
+
+    def recording(**kwargs: object) -> None:
+        icons.append(kwargs.get("page_icon"))
+        original(**kwargs)
+
+    monkeypatch.setattr(st, "set_page_config", recording)
+    monkeypatch.chdir(tmp_path)
+    at = _run(build_service({}))
+    assert Path(str(icons[0])).parts[-2:] == ("assets", "favicon.png")
+    # Header artwork first, then the footer logo: two local images in total.
+    images = at.get("image")
+    assert len(images) == 2
+    markdown = [m.value for m in at.markdown]
+    links = [url for value in markdown for url in re.findall(r"\]\((https://[^)]+)\)", value)]
+    assert links == FOOTER_URLS
+    assert "**Darrell Mortalla**  \n*Independent AI Engineering*" in markdown
+    for label in ("GitHub", "LinkedIn", "Portfolio"):
+        assert any(f"[{label}](" in value for value in markdown)
+    # Title, subtitle and the academic attribution stay exact, attribution last.
+    assert [t.value for t in at.title] == [TITLE]
+    assert [s.value for s in at.subheader] == [SUBTITLE]
+    assert at.caption[-1].value == "  \n".join(ATTRIBUTION)
+
+
+def test_branding_is_identical_in_offline_and_live_modes(azure: FakeAzure) -> None:
+    def chrome(at: AppTest) -> tuple[object, ...]:
+        markdown = [m.value for m in at.markdown]
+        return (
+            [t.value for t in at.title],
+            len(at.get("image")),
+            [v for v in markdown if "](https://" in v or "Darrell Mortalla" in v],
+            at.caption[-1].value,
+        )
+
+    offline = _run(build_service({}))
+    service = _live_service(azure)
+    with patch(PATCH, return_value=_client(service)):
+        live = _live_app()
+        live.run()
+    assert not live.exception, live.exception
+    assert chrome(live) == chrome(offline)
+
+
+def test_backend_failure_still_shows_branding_and_attribution() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    client = ApiClient(httpx.Client(base_url="http://backend.invalid",
+                                    transport=httpx.MockTransport(refuse)))
+    with patch(PATCH, return_value=client):
+        at = AppTest.from_file(APP, default_timeout=TIMEOUT).run()
+    links = [url for m in at.markdown for url in re.findall(r"\]\((https://[^)]+)\)", m.value)]
+    assert links == FOOTER_URLS
+    assert at.caption[-1].value == "  \n".join(ATTRIBUTION)
 
 
 def test_navigation_keeps_all_five_sections() -> None:
@@ -613,20 +697,20 @@ def test_theme_uses_the_approved_palette_without_external_fonts() -> None:
     config = tomllib.loads((ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
     theme = config["theme"]
     assert theme["base"] == "dark"
+    # C07: the Module 10 DM AI Engineering palette and its footer link accent.
     assert {
         k: theme[k]
         for k in ("backgroundColor", "secondaryBackgroundColor", "primaryColor", "linkColor",
                   "textColor", "borderColor", "greenColor", "dataframeHeaderBackgroundColor")
     } == {
-        "backgroundColor": "#101827", "secondaryBackgroundColor": "#1E293B",
-        "primaryColor": "#60A5FA", "linkColor": "#60A5FA", "textColor": "#F1F5F9",
-        "borderColor": "#334155", "greenColor": "#6EE7B7",
-        "dataframeHeaderBackgroundColor": "#245C9C",
+        "backgroundColor": "#0E1117", "secondaryBackgroundColor": "#292D37",
+        "primaryColor": "#FF4B4B", "linkColor": "#33CCFF", "textColor": "#FAFAFA",
+        "borderColor": "#303640", "greenColor": "#6EE7B7",
+        "dataframeHeaderBackgroundColor": "#1565A8",
     }
-    assert theme["blueBackgroundColor"] == "#17304A"
-    assert theme["font"].startswith("Inter") and "http" not in theme["font"]
-    assert "http" not in theme["headingFont"] and "fontFaces" not in theme
-    assert theme["headingFontSizes"][0] == "34px" and theme["headingFontSizes"][1] == "25px"
+    # Only the bundled font: no remote font face or URL.
+    assert theme["font"] == "sans-serif" and "fontFaces" not in theme
+    assert "http" not in str(theme)
     assert theme["redColor"] != theme["yellowColor"]
     # D1 security settings are untouched by the theme.
     assert config["server"]["enableStaticServing"] is False

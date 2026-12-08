@@ -35,6 +35,8 @@ RUN pip install --no-compile -r requirements-app.txt
 COPY src ./src
 COPY streamlit_app.py ./
 COPY .streamlit/config.toml ./.streamlit/config.toml
+# Approved branding artwork, read locally by streamlit_app.py (no remote assets).
+COPY assets/brand-header.png assets/ad-astra-logo.png assets/favicon.png ./assets/
 
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser
 USER 10001

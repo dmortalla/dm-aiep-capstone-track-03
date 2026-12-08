@@ -53,3 +53,25 @@ def test_requirements_pin_exactly_the_tested_versions() -> None:
     for spec in pyproject["project"]["optional-dependencies"]["app"]:
         name, version = spec.split("==")
         assert pins[name] == version, spec
+
+
+BRAND_ASSETS = {
+    "brand-header.png": "bdd3afff4bf1d944229f610c9fb2e308ce83cc6cde97d681cb7151fd9f97161b",
+    "ad-astra-logo.png": "6cf855e6f7d2d5155c54475a03c487b3f138cf6c47acb93d2edb0dbcada9f638",
+    "favicon.png": "6c3af6864a10a6f465dc9b106bfd6e6dbf157eeacb74049b394e102895467e87",
+}
+
+
+def test_image_packages_the_exact_branding_assets_and_theme() -> None:
+    """C07: the approved artwork and the native theme ship in the image unchanged."""
+    import hashlib
+
+    copies = re.findall(r"^COPY\s+(.+?)\s+(\S+)$", DOCKERFILE, re.MULTILINE)
+    copied = {src: dest for line_src, dest in copies for src in line_src.split()}
+    for name, digest in BRAND_ASSETS.items():
+        assert hashlib.sha256((ROOT / "assets" / name).read_bytes()).hexdigest() == digest
+        assert copied.get(f"assets/{name}") == "./assets/"
+    assert copied.get(".streamlit/config.toml") == "./.streamlit/config.toml"
+    assert copied.get("streamlit_app.py") == "./"
+    for pattern in DOCKERIGNORE:
+        assert not pattern.strip().startswith("assets"), pattern

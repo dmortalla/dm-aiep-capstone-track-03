@@ -5,7 +5,9 @@ Every action calls the FastAPI backend through
 orchestration, or evaluation logic. Retrieved and generated text is
 untrusted, so it is rendered as plain text or table cells, never as Markdown
 or HTML. Branding and labels are fixed strings; styling comes only from the
-theme in ``.streamlit/config.toml`` (no custom CSS, HTML or JavaScript).
+theme in ``.streamlit/config.toml`` (no custom CSS, HTML or JavaScript). The
+approved DM AI Engineering artwork (header, footer logo, favicon) is read from
+local files in ``assets/`` beside this module and rendered with native elements.
 
 In the public demo every action also passes per-caller budgets keyed by the address
 that Azure Container Apps ingress appends to X-Forwarded-For (the rightmost entry
@@ -28,6 +30,7 @@ Run: ``streamlit run streamlit_app.py``, with the backend at
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from threading import Lock
 from typing import Any
 
@@ -41,6 +44,32 @@ APP_SUBTITLE = "AI Search Using Retrieval Augmented Generation on Microsoft Azur
 ATTRIBUTION = (
     "Developed from Techademy AI Engineering program requirements.",
     "Independent implementation, engineering enhancements, and deployment.",
+)
+# Approved DM AI Engineering artwork (byte copies of the Module 7/10 assets), resolved
+# beside this file so the app works from any working directory. Never loaded remotely.
+ASSETS = Path(__file__).resolve().parent / "assets"
+BRAND_HEADER_ALT = (
+    "DM AI Engineering. Enterprise AI/ML and Agentic Systems. "
+    "Reliability, Safety, Observability."
+)
+EYEBROW = ":gray[**MODULE 11 · CAPSTONE TRACK 3 · AI KNOWLEDGE INTELLIGENCE SYSTEM**]"
+BYLINE = (
+    ":gray[Ask questions over enterprise knowledge and get answers grounded in cited "
+    "sources, through bounded retrieval, a tool-using agent, a verifying orchestration "
+    "and a deterministic evaluation suite.]"
+)
+TECHNOLOGIES = (
+    "Azure AI Search", "Azure OpenAI", "Azure Container Apps", "FastAPI", "Streamlit",
+    "Docker", "Model Context Protocol",
+)
+# Fixed author identity and destinations (Module 10 footer; GitHub profile because the
+# Track 3 repository is private). Markdown links only: no HTML, no inline SVG.
+AUTHOR_NAME = "**Darrell Mortalla**"
+AUTHOR_TAGLINE = "*Independent AI Engineering*"
+FOOTER_LINKS = (
+    ("GitHub", ":material/code:", "https://github.com/dmortalla"),
+    ("LinkedIn", ":material/work:", "https://www.linkedin.com/in/darrell-mortalla-77857012a"),
+    ("Portfolio", ":material/language:", "https://dmortalla.dev"),
 )
 SECTIONS = {
     "Knowledge": ":material/library_books: Knowledge",
@@ -88,8 +117,27 @@ LIVE_CONNECT_GUIDANCE = (
 
 st.set_page_config(
     page_title="Agentic Knowledge Intelligence System",
+    page_icon=str(ASSETS / "favicon.png"),
     layout="wide",
 )
+
+
+def brand_footer() -> None:
+    """Render the author signature, links and academic attribution from fixed values."""
+    st.divider()
+    with st.container(
+        border=True, horizontal=True, horizontal_alignment="distribute",
+        vertical_alignment="center", gap="medium", key="brand_footer",
+    ):
+        with st.container(horizontal=True, vertical_alignment="center", gap="medium",
+                          width="content"):
+            st.image(str(ASSETS / "ad-astra-logo.png"), width=103, alt="DM Ad Astra logo")
+            st.markdown(f"{AUTHOR_NAME}  \n{AUTHOR_TAGLINE}", width="content")
+        with st.container(horizontal=True, vertical_alignment="center", gap="large",
+                          width="content"):
+            for label, icon, url in FOOTER_LINKS:
+                st.markdown(f"{icon} [{label}]({url})", width="content")
+    st.caption("  \n".join(ATTRIBUTION))
 
 
 @st.cache_resource
@@ -459,12 +507,15 @@ def citations_table(citations: list[dict], key: str) -> None:
 
 # -- header: branding, kept separate from execution evidence -------------------------
 
-with st.container(horizontal=True, gap="small"):
-    st.badge("Enterprise AI", icon=":material/hub:", color="blue")
-    st.badge("Microsoft Azure", icon=":material/cloud:", color="gray")
-    st.badge("Retrieval augmented generation", icon=":material/manage_search:", color="gray")
+st.image(str(ASSETS / "brand-header.png"), width="stretch", output_format="PNG",
+         alt=BRAND_HEADER_ALT)
+st.markdown(EYEBROW)
 st.title(APP_TITLE, anchor=False)
 st.subheader(APP_SUBTITLE, anchor=False)
+st.markdown(BYLINE)
+with st.container(horizontal=True, gap="small", key="technologies"):
+    for name in TECHNOLOGIES:
+        st.badge(name, color="gray")
 interface_caption = st.empty()
 st.divider()
 
@@ -481,7 +532,7 @@ except BackendError as exc:
             title="LIVE credentials cleared",
         )
     show_backend_error(exc)
-    st.caption("  \n".join(ATTRIBUTION))
+    brand_footer()
     st.stop()
 
 interface_caption.caption(
@@ -779,5 +830,4 @@ if live_slot is not None:
 
 # -- footer ---------------------------------------------------------------------------
 
-st.divider()
-st.caption("  \n".join(ATTRIBUTION))
+brand_footer()
