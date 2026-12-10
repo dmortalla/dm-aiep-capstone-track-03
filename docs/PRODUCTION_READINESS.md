@@ -16,9 +16,13 @@ Evidence references: repository files, tests, and acceptance steps (Step N), whi
 kept as hashed evidence records outside this repository and summarized in
 [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
-Status date: 2026-12-08 (C07 Step 62). Public release: commit `e46974d`, image
-`3b5c71e1...`, revision `ca-taie-m11-t3-demo--0000004`. This is the unbranded UI. The
-C07 branded candidate is not deployed.
+Status date: 2026-12-09 (C07 Step 65 documentation reconciliation). Public release as
+established by Step 64: commit `672daed`, image
+`ghcr.io/dmortalla/knowledge-rag@sha256:15705b5d...9368`, revision
+`ca-taie-m11-t3-demo--0000006`, with the integrated branding. The previous unbranded
+release (commit `e46974d`, image `3b5c71e1...`, historical revision `0000004`) is the
+immediate rollback baseline. Step 65 made no new cloud observation. The repository and
+the registry package are private.
 
 ## 1. Functionality (CR-D1 end-to-end AI platform)
 
@@ -58,7 +62,7 @@ C07 branded candidate is not deployed.
 |---|---|---|---|
 | G1 | Public activation acceptance contract (12 conditions), enforced by a guarded runbook step | MET | [PUBLIC_DEMO_SECURITY.md](PUBLIC_DEMO_SECURITY.md); DEPLOYMENT.md Step 6; guard fixtures (Steps 56, 56.1, 57) |
 | G2 | Separate human authorization for publication, deployment and activation | MET | O3, O4 and O5 decisions recorded (Step 60) |
-| G3 | Independent technical acceptance of each release | MET | Steps 55, 56.1 and 58.2. The C07 candidate awaits its independent review. |
+| G3 | Independent technical acceptance of each release | MET | Steps 55, 56.1 and 58.2 for the earlier release. The C07 candidate: Step 62.1 ACCEPT (no corrections), human visual acceptance (Step 63) and human digest acceptance (Step 64). |
 | G4 | Residual risks documented and accepted | MET | PUBLIC_DEMO_SECURITY.md "Residual risks"; O4 (Step 60) |
 | G5 | Evidence records with hashes for every accepted step | MET | Project evidence records (outside the repository) |
 | G6 | Automated policy enforcement in CI | NOT MET | There is no CI pipeline. Quality gates are run manually and recorded. |
@@ -80,7 +84,7 @@ C07 branded candidate is not deployed.
 
 | # | Item | Status | Evidence |
 |---|---|---|---|
-| Q1 | Lint, compile and automated tests with no network or credentials | MET | Ruff, `compileall`, pytest: 766 passed on the deployed release (Step 54). Step 62 counts are in the C07 builder evidence. |
+| Q1 | Lint, compile and automated tests with no network or credentials | MET | Ruff, `compileall`, pytest: 766 passed on the earlier release (Step 54). C07 candidate: 772 passed, 0 failed (Step 62 Builder); the Step 62.1 independent run reproduced 439 core tests and 5 of 6 deployment tests, the sixth failing for an environmental reason. Not repeated for the documentation-only Step 65 changes. |
 | Q2 | UI tests through the real API contract | MET | `tests/test_streamlit_app.py` (Streamlit AppTest over the FastAPI TestClient) |
 | Q3 | Responsive and accessible UI | PARTIAL | Measured browser checks at 375 to 3440 px, keyboard-reachable links, measured contrast of at least 5.2:1 (Step 62). Viewport emulation only, not physical devices. |
 | Q4 | Retrieval and answer-quality benchmark | NOT MET | No labelled dataset, retrieval metrics or answer scoring (EVALUATION_REPORT.md section 7) |
@@ -97,11 +101,39 @@ C07 branded candidate is not deployed.
 | D6 | GitHub repository | PARTIAL | Private repository. How academic reviewers get access is a submission-time decision. |
 | D7 | Production readiness checklist | MET | This document |
 
-## Release readiness of the C07 branded candidate
+## Release evidence of the C07 branded release (Step 64)
 
-| Gate | Status |
+Verified properties (established by Step 64, not new Step 65 observations):
+
+| Property | Result |
 |---|---|
-| Local implementation and Step 62 verification | Done (builder evidence) |
-| Independent review of the exact candidate | Pending |
-| Private Git publication | Pending separate authorization |
-| Image build, GHCR publication and redeployment | Deferred to separate release authorization ([DEPLOYMENT.md](DEPLOYMENT.md), "C07 branded release") |
+| Exact image contents | 23 runtime files, each byte-equal to the commit `672daed` blobs; no `.git`, `.env`, `docs/`, `tests/`, presentation or evidence files |
+| Non-root runtime | uid `10001` (`appuser`) |
+| Secure public accessibility | HTTPS only, HTTP 301 to HTTPS, no FastAPI route, port 8000 unreachable |
+| Independent-network verification | Human cellular check: denied (HTTP 403) while owner-restricted; branded app and credential-free OFFLINE cited answer after guarded activation |
+| Branded presentation | Header, logo, favicon, footer and Module 10 theme observed on the public URL; human visual acceptance (Step 63) and public branded-demo acceptance (Step 64) |
+| OFFLINE functionality | Public cited answer for the refund question, 3 indexed chunks |
+| LIVE BYOK availability and gating | Offered publicly with masked fields, two unticked consents and status "Not validated". No owner AI credentials, no `AZURE_*` settings, no owner-funded anonymous AI |
+| Resource and budget preservation | Resource envelope, scale rule 0 to 1 and the USD 10 budget unchanged; budget spend USD 0 observed at that checkpoint |
+| Private registry protection | Anonymous manifest and token requests refused; publisher token revoked; the existing pull token was preserved |
+| Credential cleanup | Temporary `write:packages` token revoked; Docker login removed |
+| Rollback readiness | Previous image `3b5c71e1...` retained as the rollback baseline; kill switch unchanged |
+
+Documented limits and qualifications that remain:
+
+- The USD 10 monthly budget is an alert mechanism and **not** a hard spending cap. The USD 0
+  spend was an observation at the Step 64 checkpoint, not a guarantee of future zero
+  charges.
+- Scale-to-zero is demonstrated (Step 54) but not guaranteed. One replica was running at
+  the close of Step 64 because browser sessions were open, and scale-to-zero was not
+  re-measured.
+- Paid hosted LIVE evidence is the Step 54 evidence. It was not re-executed on revision
+  `0000006`, and no paid provider calls were made in Step 64 or Step 65.
+- Runtime observability remains NOT MET (R6). The "multi-agent" orchestration is a
+  retrieval role plus a deterministic verifier, and the app uses the deterministic agent
+  planner.
+- The deck `DEMO_PRESENTATION.pptx` slide 10 still describes the C07 branded release as a
+  pending candidate (see [DEMO_PRESENTATION.md](DEMO_PRESENTATION.md)). This is a
+  non-blocking presentation correction that needs separate authorization.
+- Release disposition of the engineering candidate is separate from public repository
+  readiness. The repository is private. See [PROJECT_STATUS.md](PROJECT_STATUS.md).

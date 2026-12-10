@@ -1,10 +1,14 @@
 # Security architecture: public demo (D1) and LIVE BYOK (LIVE-01)
 
 The public demonstration lets anyone on the internet use the Agentic Knowledge
-Intelligence System without signing in. It was activated on 2026-12-08 (Step 60) under
-the acceptance contract below, on revision `ca-taie-m11-t3-demo--0000004` (image
-`3b5c71e1...`). Step 32 recorded the earlier owner-restricted deployment. This document
-covers:
+Intelligence System without signing in. It was first activated on 2026-12-08 (Step 60)
+under the acceptance contract below, on revision `ca-taie-m11-t3-demo--0000004` (image
+`3b5c71e1...`, now the rollback baseline). The branded C07 release, commit `672daed`,
+image `ghcr.io/dmortalla/knowledge-rag@sha256:15705b5d...9368`, revision
+`ca-taie-m11-t3-demo--0000006`, was redeployed and publicly reactivated through the same
+guarded Step 6 in Step 64 (2026-12-09), with the human's three typed confirmations. That
+is the current public state as established by Step 64. Step 32 recorded the earlier
+owner-restricted deployment, which is superseded. This document covers:
 
 - what an anonymous visitor can and cannot do, and where each boundary is enforced;
 - how the optional LIVE BYOK mode handles user credentials;
@@ -384,7 +388,10 @@ cover the BYOK controls above against a socket-level Azure simulator. This inclu
 watchdog EOF and deadline-abort regressions and citation renumbering with chunk identity.
 They are simulated integration evidence, not real Azure execution. On the LIVE-01
 candidate (Step 46.2): Ruff PASS, focused 286 passed, full 730 passed. On the deployed
-release `e46974d` (Step 54): Ruff PASS, full 766 passed, targeted 292 passed.
+release `e46974d` (Step 54): Ruff PASS, full 766 passed, targeted 292 passed. On the C07
+candidate, the Step 62 Builder recorded 772 passed with none failed, and the Step 62.1
+independent review reproduced 439 core tests passing, five deployment tests passing and
+one environmental failure.
 
 Actual local Azure LIVE (human-entered credentials): Validate, Ask, Agent and
 Orchestration accepted, 4 of 4. Details are in PROJECT_STATUS.md.
@@ -396,7 +403,29 @@ activation through Step 6 was authorized separately and performed in Step 60. Al
 contract conditions passed, the only change was removing the owner-only rule, and
 the human accepted the public demo from an independent network.
 
-The C07 presentation candidate (branding and theme only) leaves every control in this
+The C07 presentation release (branding and theme only) leaves every control in this
 document unchanged. The no-HTML, no-script UI invariant and the hardened Streamlit
-settings still apply. Before it is deployed, its image must be independently accepted
-under condition 11.
+settings still apply.
+
+**What Step 64 verified on revision `0000006`, versus what is inherited.**
+
+- *Verified in Step 64:* the image holds 23 runtime files, each byte-equal to the
+  committed blobs, and runs as uid `10001`. The image is in a private GHCR package
+  (anonymous access refused). The owner-restricted phase returned HTTP 403 from a
+  cellular network. Step 6 passed all guards, and the only public-exposure change was
+  removing the `owner-preflight` rule. After activation: HTTPS health, HTTP 301 to
+  HTTPS, no FastAPI route, port 8000 unreachable, no `AZURE_*` or secret-backed
+  environment variables, no managed identity, a credential-free OFFLINE cited answer,
+  and the LIVE panel offered with masked inputs, both consents unticked and status "Not
+  validated". The human accepted the public demo from an independent cellular network.
+  For the new digest, Step 64 recorded the human's digest acceptance (condition 11)
+  after the byte-level image verification and before any Azure change. The candidate
+  itself had independent acceptance in Step 62.1.
+- *Inherited, not re-executed:* hosted LIVE Validate, Ask, Agent and Orchestration,
+  credential clearing and server-side revocation, per-caller throttling and
+  forwarding-header behavior were verified in Step 54 (accepted in Steps 55, 56, 56.0.2
+  and 56.1). C07 left the runtime AI and security code unchanged. No new paid LIVE test
+  was run in Step 64 or Step 65, and **public LIVE is available without any claim of a
+  new paid run**. The responsive-layout matrix, abuse-control, forged-header and full
+  regression tests were also not repeated. The monitoring and containment guidance in
+  DEPLOYMENT.md ("Budget-alert monitoring and containment") continues to apply.

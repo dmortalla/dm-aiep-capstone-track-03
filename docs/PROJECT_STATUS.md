@@ -15,29 +15,38 @@ results are kept with their own dispositions.
 | C05: MCP | Accepted (Step 19.2) | `91fd264` | `origin/main` | n/a | n/a | n/a |
 | C06: Integrated app (local) | Accepted (Step 21.2) | `6c771b3` | `origin/main` | See D2 | See D2 | Not accepted |
 | C06 D1: Public-demo security and deployment readiness | Accepted (Step 26.2 reciprocal) | `6c771b3` | `origin/main` | See D2 | See D2 | Not accepted |
-| C06 D2: Azure deployment and human demo | Owner-restricted deployment PASS (Step 32). Dual-mode release deployed owner-restricted (Step 54) and independently accepted (Step 55) | `6c771b3`; current release `e46974d` | `origin/main` | **Public** since Step 60: revision `0000004`, image `3b5c71e1...` | Accepted (Step 54, hosted OFFLINE and LIVE); public demo accepted (Step 60, independent cellular network) | Not accepted |
+| C06 D2: Azure deployment and human demo | Owner-restricted deployment PASS (Step 32). Dual-mode release deployed owner-restricted (Step 54) and independently accepted (Step 55) | `6c771b3`; release `e46974d` (now the rollback baseline) | `origin/main` | **Public** since Step 60 (revision `0000004`, image `3b5c71e1...`, now the rollback baseline); superseded by the branded release, revision `0000006`, image `15705b5d...9368` (Step 64) | Accepted (Step 54, hosted OFFLINE and LIVE); public demo accepted (Steps 60 and 64, independent cellular network) | Not accepted |
 | C06 UI-01: Enterprise Streamlit presentation | Accepted (Step 34.2 reciprocal; loop closed) | `a83d8a3` (later `5b4b76f`, `e46974d`) | `origin/main` | Public (revision `0000004`, Step 60) | Accepted (Step 54) | Not accepted |
 | C06 LIVE-01: Secure LIVE BYOK | Accepted (Step 46.2 reciprocal; loop closed). Actual local Azure LIVE 4 of 4 (Step 47). Hosted LIVE 4 of 4 (Step 54) | `a83d8a3` (later `5b4b76f`, `e46974d`) | `origin/main` | Public, visitor-funded BYOK (revision `0000004`, Step 60) | Accepted (Step 54) | Not accepted |
 | C06 Step 48: Release documentation | Accepted (Step 48.2 reciprocal; loop closed) | `a83d8a3` | `origin/main` | n/a | n/a | Not accepted |
 | C06 public readiness and activation preflight (Steps 53 to 57) | Candidate accepted (Step 53.2). Deployed release accepted (Step 55, O2 closed). Preflight terminal ACCEPT (Step 56.1) | `e46974d` (application); `4c1b3db` (guard, Step 57) | `origin/main` | Revision `0000004`; `4c1b3db` built no image | Accepted (Step 54) | Preflight closed. Public activation performed in Step 60 |
 | C06 Step 58: Documentation reconciliation | Accepted (Step 58.2 reciprocal; binding `da62c859...`) | `ee38106` (Steps 59 and 59.0.1) | `origin/main` | n/a | n/a | Not accepted |
 | C06 Step 60: Public activation | PASS (Step 60): Steps 0, 5 and 6 in one fresh shell; the only mutation was removing the `owner-preflight` rule | n/a (no repository change) | n/a | **Public**: revision `0000004`, image `3b5c71e1...` | Public demo ACCEPTED (human, independent cellular network) | Not accepted |
-| C07: Closeout (deliverables, branding, documentation) | Scope reconciled (Step 61). Consolidated implementation READY_FOR_REVIEW (Step 62). Independent review pending | Not committed | Not pushed | **Not deployed** (branded candidate is local only) | Local browser verification only (Step 62); human visual acceptance pending | Not accepted |
+| C07: Closeout (deliverables, branding, documentation) | Scope reconciled (Step 61). Implementation (Step 62), independent review ACCEPT with no corrections (Step 62.1), human visual acceptance (Step 63) | `672daed` (17 paths, Step 64) | `origin/main` (private, fast-forward) | **Public, branded**: revision `0000006`, image `15705b5d...9368` (Step 64) | Public branded demo accepted (human, independent cellular network, Step 64) | Not accepted (final documentation review and publication decisions pending) |
 
 "Git push" records the last verified state of the private repository's `origin/main`,
-which is `ee38106` after Steps 59 and 59.0.1. The C07 changes exist only as uncommitted
-working-tree changes on top of `ee38106`.
+which is `672daed` after Step 64. Step 65's final documentation reconciliation exists
+only as uncommitted working-tree changes on top of `672daed` and needs independent
+review before any commit.
 
 Overall engineering story counts are not recorded in this repository's authorized
 material, so this file tracks chunks, milestones and steps only.
 
 ## Current state at a glance
 
-- **Deployed application release:** commit `e46974d1c6db323e4a5373772c0c87ac9bfcee1a`,
-  candidate binding `8d1646da96df8997b0496ac75a15cf78` (Steps 53.2 and 54). Image
-  `ghcr.io/dmortalla/knowledge-rag@sha256:3b5c71e1ea2d8de769b5edb3d961b3698f3ca3495502baac639c61d4d86cbf85`
-  (private GHCR). Revision `ca-taie-m11-t3-demo--0000004`. Ingress has been public since
-  Step 60, with no access-restriction rules.
+- **Deployed application release (established by Step 64):** commit
+  `672daed27c4b0ef09b3cf8e0c098a4d4d5822699`, candidate binding
+  `b530136c80d3881618944fcd1fe480eb` (17 paths). Image
+  `ghcr.io/dmortalla/knowledge-rag@sha256:15705b5d12b0f66fab20e354c05b6bc1296c8bc0511c7ee390969310ad269368`
+  (private GHCR). Revision `ca-taie-m11-t3-demo--0000006`. Ingress is public with no
+  access-restriction rules. Public application:
+  <https://ca-taie-m11-t3-demo.livelysmoke-66bd643b.centralus.azurecontainerapps.io>.
+  The repository and the package are private.
+- **Immediate rollback baseline:** commit `e46974d1c6db323e4a5373772c0c87ac9bfcee1a`,
+  image `ghcr.io/dmortalla/knowledge-rag@sha256:3b5c71e1ea2d8de769b5edb3d961b3698f3ca3495502baac639c61d4d86cbf85`,
+  historical revision `ca-taie-m11-t3-demo--0000004` (binding
+  `8d1646da96df8997b0496ac75a15cf78`, Steps 53.2 and 54). A redeployment creates a new
+  revision identifier.
 - **Published activation guard:** commit `4c1b3dbd488d050e946a46ff41b32a0ae0306e1b`,
   binding `b18c1050f40f12135b366da24d48eac4` (Step 57). It changes only
   `docs/DEPLOYMENT.md` and one test file. It produced **no** new image or revision.
@@ -68,10 +77,29 @@ material, so this file tracks chunks, milestones and steps only.
     consent gate.
   - Human public-demo acceptance came from an independent cellular network.
   - Step 7 was not repeated after activation. 0 paid provider calls.
-- **C07 branded candidate (Step 62, local only):** the approved DM AI Engineering
-  artwork (byte copies of the Module 7/10 assets), the Module 10 theme, the seven
-  course deliverables, and documentation reconciliation. It is not committed, built or
-  deployed. Independent review and separate release authorization are pending.
+- **C07 branded release (Steps 62 to 64):** the approved DM AI Engineering artwork (byte
+  copies of the Module 7/10 assets), the Module 10 theme, the seven course deliverables
+  and documentation reconciliation.
+  - Step 62 Builder: 772 tests passed, none failed.
+  - Step 62.1 independent review: ACCEPT, no corrections. It confirmed the exact 17-path
+    candidate, 439 core tests passing, five deployment tests passing and one
+    environmental failure, reproduced evaluation and OFFLINE Ask, Agent and
+    Orchestration results, and verified security and packaging. Browser rendering was
+    inherited. The deck's structure and content were verified, but independent visual
+    rendering was unavailable.
+  - Step 63: the human accepted the integrated branding and presentation without
+    corrections.
+  - Step 64: private publication (`672daed`), image build and private GHCR publication,
+    owner-restricted deployment, BYOK restoration, guarded public reactivation and
+    human acceptance of the public branded demo. 0 paid provider calls.
+  - Step 64 deviations: (D1) the first build, made with `git archive` under the global
+    `core.autocrlf=true`, produced CRLF text files and was not published; the rebuild used
+    `git -c core.autocrlf=false archive` and the `rel-<commit>` tag and matched all 23
+    runtime files byte for byte. (D2) Step 5 first stopped because the previous revision
+    stayed active for a few seconds after revision `0000005` was ready. The unchanged
+    rerun passed, with no corrective Azure mutation.
+  - Step 65 (this reconciliation): documentation-only changes in seven files plus a
+    read-only public-repository disclosure review. Independent review is pending.
 
 ## C06 LIVE-01 history
 
@@ -173,30 +201,44 @@ Completed:
     independent network (Step 60). Step 7 was not repeated; the Step 54 measurements
     stand.
 
+11. **C07 closeout (Steps 61 to 63):** the seven course deliverables and the approved
+    personal branding with the Module 10 theme: implemented (Step 62), independently
+    accepted (Step 62.1) and human visually accepted (Step 63).
+12. Private Git publication of the accepted C07 candidate: `672daed` (Step 64).
+13. C07 branded release: image build, GHCR publication, governed redeployment and public
+    reactivation, with human acceptance of the public branded demo (Step 64).
+
 In progress:
 
-11. **C07 closeout (Steps 61 and 62):** the seven course deliverables (architecture
-    diagrams, evaluation report, demo presentation, production readiness checklist,
-    plus reconciled deployment and repository documentation) and the approved personal
-    branding with the Module 10 theme. Builder READY_FOR_REVIEW, independent review
-    pending, not committed.
+14. **Step 65 final documentation reconciliation and public-repository disclosure
+    assessment.** Builder candidate complete. It is uncommitted and awaits independent
+    review.
 
 Pending, each separately authorized:
 
-12. Private Git publication of the accepted C07 candidate.
-13. C07 branded release: image build, GHCR publication, governed redeployment and
-    public re-activation (DEPLOYMENT.md, "C07 branded release"). Until then the public
-    app runs the unbranded `3b5c71e1...`.
-14. Ongoing O3 budget-alert monitoring.
-15. Academic reviewer access to the private repository (a submission-time decision).
-16. Final portfolio and LinkedIn publication (not authorized).
+15. Independent review of the Step 65 candidate, then a separately authorized private
+    docs-only commit and push.
+16. Public repository publication. It has **not** been authorized or performed. The
+    disclosure assessment is CONDITIONAL on human decisions (license, course-material
+    and artwork provenance, and account-identifier exposure); see the Step 65 evidence.
+17. Ongoing O3 budget-alert monitoring.
+18. Academic reviewer access to the private repository, and academic submission (a
+    submission-time decision).
+19. Optional deck correction to slide 10 (needs separate authorization).
+20. LinkedIn and portfolio publication (not authorized).
 
-The capstone is **not** complete.
+Engineering acceptance, the actual application release, the final documentation
+candidate, private Git publication, public repository publication, academic submission
+and LinkedIn publication are separate states. Engineering acceptance, the actual
+application release and the private Git publication of that release are done. The final
+documentation candidate awaits independent review. Public repository publication,
+academic submission and LinkedIn publication are not done. The capstone is **not**
+formally complete.
 
 The procedures are in [DEPLOYMENT.md](DEPLOYMENT.md). The security boundaries are in
 [PUBLIC_DEMO_SECURITY.md](PUBLIC_DEMO_SECURITY.md).
 
-## C06 hosted dual-mode release, public readiness and activation, and C07 (Steps 52 to 62)
+## C06 hosted dual-mode release, public readiness and activation, and C07 (Steps 52 to 65)
 
 | Step | Result | Disposition |
 |---|---|---|
@@ -211,7 +253,11 @@ The procedures are in [DEPLOYMENT.md](DEPLOYMENT.md). The security boundaries ar
 | 58 | Documentation reconciliation of README.md, docs/PROJECT_STATUS.md and docs/DEPLOYMENT.md. | ACCEPTED (Step 58.2 reciprocal; binding `da62c859...`). Published as `ee38106` (Steps 59 and 59.0.1). |
 | 60 | Public activation under O3, O4 and O5: Steps 0, 5 and 6 in one fresh shell; `owner-preflight` rule removed; no other Azure change. A clipboard contamination incident in the first shell caused no mutation; that shell was abandoned. | PASS. PUBLIC_ACTIVATION=ACTIVE. Human public-demo acceptance from an independent cellular network. 0 paid calls. |
 | 61 | C07 consolidated closeout scope reconciliation (seven deliverables, Module 7/10 branding precedents). | READY_FOR_IMPLEMENTATION. |
-| 62 | C07 consolidated implementation: deliverables, branding assets, Module 10 theme, documentation reconciliation. Local browser verification at 375 to 3440 px. | Builder READY_FOR_REVIEW. Not committed; not deployed. |
+| 62 | C07 consolidated implementation: deliverables, branding assets, Module 10 theme, documentation reconciliation. Local browser verification at 375 to 3440 px. 772 tests passed, 0 failed. | Builder READY_FOR_REVIEW (accepted in Step 62.1). |
+| 62.1 | Independent review: 17-path candidate `b530136c...`, 439 core tests, five deployment tests passed and one environmental failure, evaluation and OFFLINE workflows reproduced, security and packaging verified, deck structure and content verified (visual rendering unavailable). | ACCEPT; corrections required: none; loop closed. |
+| 63 | Human visual acceptance of the integrated branding and the deck. | ACCEPTED; no corrections. |
+| 64 | Private release `672daed`; branded image `15705b5d...9368` in private GHCR; owner-restricted revisions `0000005` and `0000006`; guarded public reactivation; public branded demo accepted by the human. Deviations D1 (CRLF build, not published, byte-exact rebuild) and D2 (transient Step 5 revision overlap, unchanged rerun passed). 0 paid calls. | PASS. Branded release public. |
+| 65 | Final documentation reconciliation of seven files and a read-only public-repository disclosure review. | Builder READY_FOR_REVIEW. Publication readiness CONDITIONAL. Not committed. |
 
 Operational notes:
 

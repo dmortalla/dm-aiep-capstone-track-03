@@ -29,10 +29,17 @@ A five-minute review:
    disclosure. LIVE runs only on your own Azure resources, at your cost. You can click
    **Validate Connection** without entering anything to see the consent gate.
 
-The public deployment runs the accepted release `e46974d` (Step 60). The C07 branded
-interface in this repository (approved DM AI Engineering artwork and the Module 10
-theme) has been verified locally. It is not deployed yet: it needs independent
-acceptance and a separate release authorization.
+The public deployment runs the branded C07 release: commit `672daed`, revision
+`ca-taie-m11-t3-demo--0000006`, with the approved DM AI Engineering artwork and the
+Module 10 theme. The release was independently reviewed (Step 62.1), visually accepted by
+the human (Step 63) and deployed, verified and accepted in Step 64. Both operating modes
+are available: the credential-free **OFFLINE Demo** and the opt-in, visitor-funded
+**LIVE BYOK**. Anonymous visitors never trigger owner-funded AI calls.
+
+**Repository access.** The GitHub repository and the container package are **private**.
+They are not yet publicly released, and a visitor to the public demo cannot read the
+source. Academic reviewers receive repository access at submission time, as arranged
+with the author.
 
 ### Course deliverables
 
@@ -96,10 +103,15 @@ The results below come from different kinds of evidence. Keep them separate.
 | A. Deterministic OFFLINE | The reproducible OFFLINE demo uses local deterministic providers and sample documents. | Verified |
 | B. Controlled synthetic provider | A socket-level Azure simulator exercising the LIVE BYOK transport and controls. | Verified, but this is not real Azure evidence |
 | C. Actual local Azure LIVE | Real Azure AI Search and Azure OpenAI calls through the local app, with credentials entered by the human only. | **4 of 4 accepted**: Validate, Ask, Agent, Orchestration |
-| D. Hosted dual-mode release | The Azure Container Apps deployment of release `e46974d` (image `3b5c71e1...`, revision `0000004`), verified while owner-restricted. It covers hosted OFFLINE workflows, hosted LIVE with the human's own Azure resources, revocation, and human UI acceptance. | **Accepted** (Step 54; independently accepted in Step 55) |
+| D. Hosted dual-mode release (previous release, now the rollback baseline) | The Azure Container Apps deployment of release `e46974d` (image `3b5c71e1...`, historical revision `0000004`), verified while owner-restricted. It covers hosted OFFLINE workflows, hosted LIVE with the human's own Azure resources, revocation, and human UI acceptance. | **Accepted** (Step 54; independently accepted in Step 55) |
 | E. Hosted security and operations | Per-caller limits across sessions and separate budgets for two networks. Forwarding-header handling. Second-network denial, HTTPS-only routing and no public API route. Scale-to-zero and cold start. | **Accepted** (Steps 54, 56, 56.0.2, 56.1) |
-| F. Public activation | Removing the owner-only ingress rule through the guarded runbook Step 6, after the human's O3, O4 and O5 decisions. | **Active and accepted** (Step 60, 2026-12-08; human acceptance from an independent cellular network) |
-| G. C07 branded candidate | Approved artwork and the Module 10 theme, verified locally in a browser at 375 to 3440 px | **Local only; not deployed** (Step 62; independent review pending) |
+| F. Public activation | Removing the owner-only ingress rule through the guarded runbook Step 6, after the human's O3, O4 and O5 decisions. | **Accepted** (Step 60, 2026-12-08; human acceptance from an independent cellular network). Reapplied for the branded release in Step 64. |
+| G. C07 engineering acceptance | Approved artwork and the Module 10 theme. Step 62 Builder: 772 tests passed, 0 failed. Step 62.1 independent review: ACCEPT, no corrections (439 core tests and five deployment tests reproduced, one environmental failure; evaluation and OFFLINE workflows reproduced). Human visual acceptance in Step 63. | **Accepted** |
+| H. Branded public release | Commit `672daed`, image `ghcr.io/dmortalla/knowledge-rag@sha256:15705b5d...9368`, revision `0000006`. The 23 runtime files match the commit byte for byte, the container runs as non-root, the owner-restricted phase denied a second network, and public reactivation passed the guarded Step 6. OFFLINE cited answer and LIVE availability and gating were observed publicly, and the human accepted the demo from an independent network. | **Active and accepted** (Step 64, 2026-12-09). No paid provider calls. |
+
+Class D and E hosted LIVE results are Step 54 evidence on the earlier revision. They were
+**not** re-executed on the branded revision, because C07 changed only presentation,
+packaging and documentation and left the runtime AI and security code unchanged.
 
 Accepted actual LIVE Orchestration result (local run, refund-policy question):
 
@@ -134,8 +146,16 @@ What this does **not** claim:
 - The model is untrusted, and its output is not guaranteed to meet the grounding
   contract. When it does not, the answer is withheld (fail closed).
 - Production readiness is assessed item by item, with MET, PARTIAL and NOT MET
-  dispositions, in [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md). C07
-  closeout is awaiting independent review.
+  dispositions, in [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md). The
+  final documentation reconciliation (Step 65) awaits independent review.
+- Evaluation does not show perfect answer accuracy. The recorded C04 totals are 10
+  cases, 8 passed, 2 failed (documented known limitations) and 0 errors. For example,
+  grounded-answer acceptance is 1 of 2 and unsupported-answer rejection is 2 of 3. The
+  report defines each metric. See [docs/EVALUATION_REPORT.md](docs/EVALUATION_REPORT.md).
+- Observability is limited to evaluation traces and the agent step trace. There is no
+  runtime telemetry export, and the app uses the deterministic agent planner.
+- The repository and the container package are private. Public repository publication
+  has not been authorized.
 
 Milestone history and the remaining release steps are in
 [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
@@ -229,14 +249,18 @@ back. Install the app dependencies with
 ```
 
 Run both commands from the repository root after the editable install above. For Docker and Azure Container Apps, see
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). The dual-mode release (commit `e46974d`) has been
-publicly active since Step 60. For the verified state of each milestone, see
-[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). The dual-mode application has been publicly
+active since Step 60, and the branded release (commit `672daed`, revision `0000006`) has
+been public since Step 64. The previous image `3b5c71e1...` is the rollback baseline.
+When building the publication image on Windows, use the command-specific override
+`git -c core.autocrlf=false archive`, so that the image holds LF bytes identical to the
+commit (see "Release lessons from Step 64" in the deployment guide). For the verified
+state of each milestone, see [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
 
 ### Streamlit reviewer UI (UI-01)
 
 The UI has five sections: Knowledge, Ask, Agent, Orchestration and Evaluation. It
-shows the project title, subtitle and attribution. In the C07 candidate it also carries
+shows the project title, subtitle and attribution. In the C07 release it also carries
 the approved DM AI Engineering identity, matching Modules 7 and 10: the header artwork,
 the favicon, and a footer with the logo and the author's GitHub, LinkedIn and Portfolio
 links. These are rendered from local copies in `assets/` with native Streamlit

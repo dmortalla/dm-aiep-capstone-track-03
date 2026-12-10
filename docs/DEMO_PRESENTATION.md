@@ -16,9 +16,21 @@ No video recording is part of this deliverable.
 | Credentials needed | None for the demo. LIVE BYOK is shown without entering keys. |
 | Cost to the presenter | None. The OFFLINE Demo makes no paid call. |
 
-The public application currently runs the accepted release `e46974d` (image
-`3b5c71e1...`), which predates the C07 branding. Until the branded candidate is released,
-the live demo shows the earlier, unbranded UI. The deck shows the branded identity.
+The public application runs the branded C07 release as established by Step 64: commit
+`672daed`, image `15705b5d...9368`, revision `ca-taie-m11-t3-demo--0000006`. The live
+demo therefore shows the same integrated branding as the deck. Prefer the credential-free
+OFFLINE Demo for routine presentations. LIVE BYOK is described and its consent gate is
+shown without entering keys, so no provider call is needed.
+
+**Deck note (slide 10).** `DEMO_PRESENTATION.pptx` is the human-accepted deck and is not
+modified here. Its slide 10 box "PUBLIC RELEASE (STEP 60)" lists commit `e46974d`, image
+`3b5c71e1...` and revision `0000004`, and states that the branded candidate "is not
+deployed yet". Its speaker notes for slide 10 call the branded version a "pending
+candidate". Those statements predate the Step 64 release. When presenting slide 10, say
+aloud that the current public release is commit `672daed`, image `15705b5d...`, revision
+`0000006`, and that the earlier release is the rollback baseline. The required deck
+correction is cosmetic and is **not** a release blocker. Changing the deck needs separate
+authorization.
 
 ## Slide outline
 
@@ -45,13 +57,13 @@ because an open tab keeps a replica running.
 
 | Time | Action | Say / point out |
 |---|---|---|
-| 0:00 | Open the public URL. | "Anyone can open this without signing in. It starts in the Offline Demo." Point to the **Public demo** notice and the **Offline deterministic evidence** badge. |
+| 0:00 | Open the public URL. | "Anyone can open this without signing in. It starts in the Offline Demo." Point to the branded header, the **Public demo** notice and the **Offline deterministic evidence** badge, and, at the bottom, the footer with the author's GitHub, LinkedIn and Portfolio links. |
 | 0:40 | **Knowledge**: show the three approved samples (refund policy, security handbook, onboarding guide). | "The public demo is limited to approved samples. The server refuses uploaded documents." |
 | 1:20 | **Ask**: keep the default question, "How many days do customers have to request a refund?", and click **Run**. | Answer: "Customers may request a full refund within 30 days of purchase. [1]". Point to **Grounded in cited sources** and the citation table (`refund_policy.md`, chunk 0). |
 | 2:20 | **Agent**: click **Run**. | Stop reason `final_answer`, 1 tool call, and the step trace. "Tools come from an allowlist, and the step budget is bounded." |
 | 3:10 | **Orchestration**: click **Run**. | Outcome `verified_answer`, verification `supported`, and the role table (retrieval, then verification). "If any cited sentence fails the check, the answer is withheld." |
 | 4:10 | **Evaluation**. | 10 cases, 8 passed, 2 known limitations, 0 errors. Read out the two known failures: "We report failures; we don't hide them." |
-| 5:10 | Execution mode: select **LIVE Azure AI**. Do not type any key. | Read the disclosure: the visitor's keys, the visitor's bill, temporary custody, revocation. Both consent boxes start unticked and the status is **Not validated**. |
+| 5:10 | Execution mode: select **LIVE Azure AI**. Do not type any key. | Read the disclosure: the visitor's keys, the visitor's bill, temporary custody, revocation. Both consent boxes start unticked and the status is **Not validated**. Say that hosted LIVE was demonstrated with the owner's own resources in Step 54 and is not repeated in the talk. |
 | 6:00 | Click **Validate Connection** with empty fields. | The app shows **Consent required**: "No Azure call was made." "LIVE needs explicit consent, and the visitor pays for it. This deployment holds no owner AI keys." |
 | 6:30 | Click **End LIVE Session**. | The app returns to OFFLINE and reports that local credentials were cleared. |
 | 7:00 | Close. | Hand back to slide 12. |
@@ -75,8 +87,12 @@ because an open tab keeps a replica running.
 - Observability is limited to evaluation traces and the agent step trace. There is no
   runtime telemetry export.
 - The MCP server is a local stdio server. It is not part of the hosted deployment.
-- The repository is private. The deployment is a cost-bounded public demonstration with
-  at most one replica, not an enterprise production service.
+- The repository and the GHCR package are private. The deployment is a cost-bounded
+  public demonstration with at most one replica, not an enterprise production service.
+- The evaluation reports 10 cases with 8 passed, 2 failed (documented known limitations)
+  and 0 errors. Do not describe answer accuracy as perfect.
+- Hosted LIVE results are Step 54 evidence. They were not re-executed on the branded
+  revision, which changed presentation only.
 
 ## Answers to likely questions
 

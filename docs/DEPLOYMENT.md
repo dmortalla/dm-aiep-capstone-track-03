@@ -3,11 +3,15 @@
 > **Status:**
 > - The D1 image was published and the owner-restricted D2 app was created (Step 32,
 >   2026-11-24).
-> - The dual-mode public-readiness release (commit `e46974d`, image `3b5c71e1...`,
->   revision `ca-taie-m11-t3-demo--0000004`) was deployed owner-restricted (Step 54) and
->   has been **public** since Step 60. Its hosted OFFLINE and LIVE acceptance are
->   recorded in Step 54, and Step 55 accepted it independently. See "Current public
->   release" below.
+> - **The branded C07 release is live.** Commit `672daed` (image
+>   `ghcr.io/dmortalla/knowledge-rag@sha256:15705b5d...9368`, revision
+>   `ca-taie-m11-t3-demo--0000006`) was deployed, restored to dual-mode and publicly
+>   reactivated in Step 64 (2026-12-08 to 2026-12-09), and the human accepted the public
+>   branded demo. See "Current public release" below.
+> - The previous dual-mode release (commit `e46974d`, image `3b5c71e1...`, historical
+>   revision `0000004`) was deployed owner-restricted (Step 54), public from Step 60 to
+>   Step 64, and is now the **immediate rollback baseline**. Its hosted LIVE acceptance
+>   is recorded in Step 54, and Step 55 accepted it independently.
 > - The corrected Step 6 budget guard was published in commit `4c1b3db` (Step 57). That
 >   commit changes only this document and a test. It built no image and created no
 >   revision.
@@ -17,9 +21,8 @@
 >   The only Azure change was removing the `owner-preflight` rule. Revision `0000004`
 >   and image `3b5c71e1...` are unchanged, and the human accepted the public demo from
 >   an independent cellular network.
-> - The C07 branded candidate (approved artwork and the Module 10 theme) exists in this
->   repository only. It is **not built, published or deployed**. See "C07 branded
->   release" under "Enhanced release procedure".
+> - The repository and the GHCR package remain **private**. Public repository
+>   publication has not been authorized or performed.
 >
 > Every step marked **[D2]** needs explicit human authorization first. This includes
 > registry credentials, image publication, cloud changes, deployment, public ingress,
@@ -29,17 +32,20 @@
 
 ## Current public release
 
-These values come from the Step 54 release evidence, the Step 55 and Step 56.1
-independent reviews, and the Step 60 activation record. The last read-only check was
-Step 60 (2026-12-08T18:41:33Z). They are not a live inspection, so confirm the current
-state read-only before relying on them.
+These values come from the Step 64 release evidence (the branded release and public
+reactivation, closed 2026-12-09T06:19Z) and the earlier Step 54, 55, 56.1 and 60
+records. They were established in Step 64. Step 65 made no new cloud observation, so
+confirm the current state read-only before relying on them.
 
 | Item | Value |
 |---|---|
 | Public URL | <https://ca-taie-m11-t3-demo.livelysmoke-66bd643b.centralus.azurecontainerapps.io> |
-| Application release commit | `e46974d1c6db323e4a5373772c0c87ac9bfcee1a`, candidate binding `8d1646da96df8997b0496ac75a15cf78` (Steps 53.2 and 54) |
-| Image (both containers) | `ghcr.io/dmortalla/knowledge-rag@sha256:3b5c71e1ea2d8de769b5edb3d961b3698f3ca3495502baac639c61d4d86cbf85` (private GHCR) |
-| Revision | `ca-taie-m11-t3-demo--0000004`, sole active revision, 100 percent traffic |
+| Product | Agentic Knowledge Intelligence System: AI Search Using Retrieval Augmented Generation on Microsoft Azure, with the integrated DM AI Engineering branding and Module 10 theme |
+| Release commit | `672daed27c4b0ef09b3cf8e0c098a4d4d5822699` (private `main`), "feat(c07): release branded Track 3 UI and academic closeout deliverables", 17 paths, accepted candidate binding `b530136c80d3881618944fcd1fe480eb` (Steps 62.1, 63 and 64) |
+| Image (both containers) | `ghcr.io/dmortalla/knowledge-rag@sha256:15705b5d12b0f66fab20e354c05b6bc1296c8bc0511c7ee390969310ad269368` (private GHCR; tag `rel-672daed27c4b0ef09b3cf8e0c098a4d4d5822699`) |
+| Image contents (Step 64) | 23 runtime files, each byte-equal to the committed blob; user `10001`; no `.git`, `.env`, `docs/`, `tests/`, presentation or evidence files |
+| Revision | `ca-taie-m11-t3-demo--0000006`, sole active revision, 100 percent traffic (Step 64). Step 64 created `0000005` (owner-restricted OFFLINE) and `0000006` (BYOK restored); `0000006` was public from Step 6. |
+| Immediate rollback baseline | Image `ghcr.io/dmortalla/knowledge-rag@sha256:3b5c71e1ea2d8de769b5edb3d961b3698f3ca3495502baac639c61d4d86cbf85` (commit `e46974d`, the unbranded dual-mode release), historical revision `ca-taie-m11-t3-demo--0000004`. Redeploying it creates a new revision with a new identifier. See "Rollback or suspension". |
 | Configuration | `KNOWLEDGE_RAG_MODE=offline`, `KNOWLEDGE_RAG_PUBLIC_DEMO=true`, `KNOWLEDGE_RAG_BYOK_ENABLED=true`; no owner AI credentials; no ingress access-restriction rules (public since Step 60; the `owner-preflight` /32 rule was removed); Consumption, 0 to 1 replicas; `ghcr-pull-token` the only secret |
 | Hosted acceptance (Step 54) | OFFLINE workflows; LIVE Validate, Ask, Agent and Orchestration with the human's own Azure resources; Clear Credentials with server-side revocation; End LIVE Session back to OFFLINE; human UI acceptance |
 | Security verification | Per-caller limits enforced across sessions. Forged and prefixed forwarding headers ignored (Step 54). Repeated forwarding fields consume the owner's budget (Step 56.0.2). Two networks have separate caller budgets (O1, Step 56). Second-network denial observed. HTTP redirects to HTTPS, there is no public FastAPI route and port 8000 is unreachable. |
@@ -47,8 +53,47 @@ state read-only before relying on them.
 | Activation guard | Corrected Step 6 budget guard published in commit `4c1b3dbd488d050e946a46ff41b32a0ae0306e1b`, binding `b18c1050f40f12135b366da24d48eac4` (Step 57). It is documentation and tests only, with no new image or revision. |
 | Scaling observations | Scale-to-zero was demonstrated about 5.5 minutes after the last activity (Step 54). Cold start took 54.9 seconds to an HTTPS response and about 57 seconds to a usable UI. Later, one replica was seen running about 11 minutes after the last known activity (Step 56.1); its cause is not proven. Scale-down to zero is therefore demonstrated but not guaranteed. |
 | Rollback target (owner-restricted only) | Historical revision `ca-taie-m11-t3-demo--0000003`, image `ghcr.io/dmortalla/knowledge-rag@sha256:e71c1218c3e8ac2ee763d4d7bb57951b8211a9be63aa581f342c8d68ab0f7a58`. This is the dual-mode baseline accepted in Step 52. It was built before the per-caller admission release `e46974d`, and it has no independent acceptance for public activation. See "Rollback or suspension". |
-| Public activation | Performed and accepted (Step 60, 2026-12-08). The only mutation was removing the `owner-preflight` rule. The Step 6 guards all passed. Agent checks from the owner network: HTTPS health, HTTP 301 to HTTPS, no FastAPI route, port 8000 unreachable, OFFLINE Ask, the LIVE form and consent gate. Human acceptance came from an independent cellular network. Step 7 was not repeated after activation. |
+| Branded release and reactivation (Step 64) | Private Git publication (fast-forward, no force), image build and private GHCR publication with digest verification (anonymous access refused), human digest acceptance, owner-restricted redeployment, secure LIVE BYOK restoration, cellular denial (HTTP 403) while restricted, guarded Step 6 reactivation with the human's three typed confirmations, bounded public verification (HTTPS health, HTTP 301 to HTTPS, no FastAPI route, port 8000 unreachable, branded OFFLINE cited answer, LIVE panel masked with consents unticked), and human acceptance from an independent cellular network. Azure mutations: exactly three (update, BYOK enablement, Step 6). Budget unchanged. Paid provider calls: 0. |
+| Hosted LIVE evidence | The paid hosted LIVE sequence (Validate, Ask, Agent, Orchestration, revocation) is the Step 54 evidence, independently accepted in Steps 55 and 56.1. It was **not** re-executed on revision `0000006`. It remains relevant because C07 changed only presentation, packaging and documentation; the runtime AI and security code under `src/` is byte-identical to the accepted inputs. Public LIVE availability and consent gating on `0000006` were observed without credentials. |
+| Public activation (Step 60) | Performed and accepted (Step 60, 2026-12-08). The only mutation was removing the `owner-preflight` rule. The Step 6 guards all passed. Agent checks from the owner network: HTTPS health, HTTP 301 to HTTPS, no FastAPI route, port 8000 unreachable, OFFLINE Ask, the LIVE form and consent gate. Human acceptance came from an independent cellular network. Step 7 was not repeated after activation. |
 | Restoring owner-only access | Re-add the exact `owner-preflight` Allow rule for the owner's `/32`, or use the Step 8 kill switch for full containment |
+
+### Release lessons from Step 64
+
+**Reproducible build input (CRLF).** The original Step 64 build ran `git archive` under
+the system-wide `core.autocrlf=true` configuration of Git for Windows. That produced CRLF
+versions of 20 runtime text files, so the first image did not match the committed blobs
+(the accepted image `3b5c71e1...` contains LF bytes). That image was not published.
+The byte-exact rebuild used `git -c core.autocrlf=false archive` together with the
+established release-tag convention `rel-<full commit>`, and it passed verification of all
+23 runtime file identities. On a Windows host, use the command-specific override
+`git -c core.autocrlf=false archive` for the publication build, and check the image
+contents against the committed blobs before publishing. Do not change the global Git
+configuration. The executable publication block above is unchanged. Apply the override as
+a recorded, separately reviewed deviation, as Step 64 did, rather than editing that block
+silently.
+
+**Transient revision overlap in Step 5.** After the update created revision `0000005`,
+Step 5 first stopped at its first check ("The expected latest revision is not the sole
+active ready revision") because the previous revision stayed active for a few seconds
+after the new one became ready. A read-only check then showed `0000005` as the sole active
+revision, and the unchanged Step 5 rerun passed. No Azure mutation was associated with
+that retry. This is an observation, not a required delay or retry procedure: if Step 5
+stops at that check, verify the revision state read-only and rerun it unchanged.
+
+**Budget-alert monitoring and containment (O3, established in Step 60).** The
+`budget-taie-m11-t3-demo` budget (USD 10 per month) emails the configured recipients at
+actual 50 percent, actual 100 percent and forecast 100 percent. It alerts and does not cap
+spending. Check Azure Cost Management for the resource group periodically (suggested:
+weekly and after sharing the link), including the Container Apps and bandwidth meters.
+An optional read-only replica count for the active revision should read 0 when idle. Close
+demo browser tabs after use, because an open Streamlit session can keep a replica running.
+Contain with the Step 8 kill switch for any unexpected alert, a persistent replica that
+cannot be explained while spend rises, or evidence of owner-funded AI, LIVE running without
+consent, an exposed API or abuse. Suspending LIVE only ("Disable or roll back" under
+"Owner-restricted hosted enablement") needs separate authorization. Containment does not
+need an image rollback. The USD 0 spend recorded in Step 64 was an observation at that
+checkpoint, not a guarantee of future charges.
 
 ## Existing hosted deployment (historical record)
 
@@ -867,9 +912,12 @@ if (-not $Fqdn) { throw 'Ingress hostname is missing.' }
 
 **Which digest to restore.** Use the full references in "Current public release".
 
-- **Current dual-mode release:** `...@sha256:3b5c71e1...cbf85`, accepted on revision
- `0000004` (Step 55). Keep this image if restoring owner-only ingress or disabling
+- **Current branded release:** `...@sha256:15705b5d...9368`, deployed on revision
+ `0000006` (Step 64). Keep this image if restoring owner-only ingress or disabling
  ingress is sufficient.
+- **Immediate rollback baseline:** `...@sha256:3b5c71e1...cbf85`, the unbranded dual-mode
+ release accepted on historical revision `0000004` (Steps 55 and 60). Redeploying it
+ produces a new revision identifier. Record and verify the actual ready revision.
 - **Owner-restricted rollback baseline:** `...@sha256:e71c1218...7a58`, accepted with
  both modes on revision `0000003` in Step 52. That revision identifies the historical
  deployment. Record and verify the actual ready revision after redeployment.
@@ -928,14 +976,14 @@ must not be replaced by a weaker check.
 | 1 | LIVE-01 implementation, independent review and reciprocal acceptance | Done (Step 46.2) |
 | 2 | Local real LIVE verification (below) | Done: 4 of 4 (Steps 41 and 47) |
 | 3 | Release documentation acceptance | Done (Step 48.2) |
-| 4 | Private Git release of the combined UI-01 and LIVE-01 candidate | Done (commit `a83d8a3`, 16 paths). Later releases: `5b4b76f`, the per-caller release `e46974d` (Step 54) and the guard correction `4c1b3db` (Step 57) |
-| 5 | One immutable image build and private GHCR publication (Private GHCR, above) | Done. Current image `3b5c71e1...` from `e46974d` (Step 54). `4c1b3db` built no image |
-| 6 | Update the existing app to the new digest, owner-only rule kept | Done. Revision `0000003` (Step 52), then revision `0000004` (Step 54) |
+| 4 | Private Git release of the combined UI-01 and LIVE-01 candidate | Done (commit `a83d8a3`, 16 paths). Later releases: `5b4b76f`, the per-caller release `e46974d` (Step 54) and the guard correction `4c1b3db` (Step 57), then the branded C07 release `672daed` (Step 64) |
+| 5 | One immutable image build and private GHCR publication (Private GHCR, above) | Done. Image `3b5c71e1...` from `e46974d` (Step 54, now the rollback baseline) and the current image `15705b5d...9368` from `672daed` (Step 64). `4c1b3db` built no image |
+| 6 | Update the existing app to the new digest, owner-only rule kept | Done. Revision `0000003` (Step 52), `0000004` (Step 54), then `0000005` and `0000006` (Step 64) |
 | 7 | Hosted OFFLINE checks (Step 5, browser checklist, Step 7) and personal hosted verification | Done on `0000004` (Step 54). Scale-to-zero was demonstrated and cold start measured |
 | 8 | Optional owner-restricted BYOK enablement and hosted real LIVE verification (below) | Done. BYOK accepted in Step 52. Hosted LIVE 4 of 4 plus revocation in Step 54. Independent acceptance in Step 55. O1 and forwarding fields in Steps 56 and 56.0.2. Terminal ACCEPT in Step 56.1 |
 | 9 | Keep the BYOK flag, repeat Step 5 with `$ExpectByok = $true` on the independently accepted image, then public activation through Step 6 under the acceptance contract, with separate approval. | Done (Step 60, 2026-12-08). O3, O4 and O5 authorized. Steps 0, 5 and 6 passed in one fresh shell, and the only mutation was removing the `owner-preflight` rule |
 | 10 | Post-activation verification: browser checklist from another network, Step 7, and budget-alert monitoring | Done in part (Step 60): bounded checks and human acceptance from an independent cellular network. Step 7 was not repeated (the Step 54 measurements stand). Budget-alert monitoring is ongoing under O3 |
-| 11 | C07 branded release (approved artwork, Module 10 theme) | **Not started.** The candidate is in the repository only. It needs independent acceptance and separate release authorization; see "C07 branded release" below |
+| 11 | C07 branded release (approved artwork, Module 10 theme) | **Done (Step 64).** Commit `672daed`, image `15705b5d...9368`, revision `0000006`, public reactivation and human acceptance. See "C07 branded release" below |
 
 ### Enhanced release procedure [D2; each stage separately authorized]
 
@@ -1037,15 +1085,21 @@ must not be replaced by a weaker check.
 **Rollback or suspension:**
 
 - The kill switch and "Restore the owner-restricted image" are in Step 8.
-- The current accepted dual-mode image is `3b5c71e1...` (revision `0000004`). The
-  owner-restricted rollback baseline is `e71c1218...` (revision `0000003`, Step 52).
+- The current branded image is `15705b5d...9368` (revision `0000006`, Step 64). The
+  immediate rollback baseline is the previous accepted dual-mode image `3b5c71e1...`
+  (historical revision `0000004`). The older owner-restricted baseline is `e71c1218...`
+  (revision `0000003`, Step 52).
   The Step 32 image is historical OFFLINE-only evidence. Follow Step 8 for immediate
   containment, owner-restricted image restoration, and verification of both modes.
 
 **Credential rotation and teardown:** follow "Rotation, expiry and pull failure" and Step 8.
 Revoke any publisher token after publication. Revoke the pull token after teardown.
 
-#### C07 branded release [not started; each stage separately authorized]
+#### C07 branded release [completed in Step 64; kept as the procedure of record]
+
+Stages 1 to 7 below were carried out in Step 64 and accepted by the human; stage 8 is
+the documentation closeout recorded by this document. The procedure is retained
+unchanged for any later branded release.
 
 The C07 candidate changes only the presentation and its packaging: `streamlit_app.py`,
 the theme in `.streamlit/config.toml`, three approved artwork files under `assets/`,
@@ -1079,7 +1133,8 @@ had not been accepted under the contract, and it would need new, unreviewed runb
 commands. The accepted path costs a short owner-only window instead.
 
 Rollback: the kill switch (Step 8) for containment. Otherwise restore `3b5c71e1...`
-(publicly accepted, revision `0000004`) by the same stages 5 to 7. No new
+(publicly accepted, historical revision `0000004`) by the same stages 5 to 7; the
+redeployment creates a new revision identifier. No new
 infrastructure, resource change or owner-funded AI is involved.
 
 ### Local real LIVE verification [separately authorized; billable]

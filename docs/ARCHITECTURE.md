@@ -202,9 +202,15 @@ flowchart TB
 - Environment: `KNOWLEDGE_RAG_MODE=offline`, `KNOWLEDGE_RAG_PUBLIC_DEMO=true`,
   `KNOWLEDGE_RAG_BYOK_ENABLED=true`. There is no `AZURE_*` variable, no managed identity,
   and the only secret is the registry pull token.
-- The publicly active release is commit `e46974d`, image `3b5c71e1...`, revision
-  `ca-taie-m11-t3-demo--0000004` (Step 60). The C07 branded candidate in this repository
-  is **not deployed** (see [DEPLOYMENT.md](DEPLOYMENT.md)).
+- The publicly active release is the branded C07 release: commit `672daed`, image
+  `ghcr.io/dmortalla/knowledge-rag@sha256:15705b5d...9368`, revision
+  `ca-taie-m11-t3-demo--0000006` (established in Step 64; see
+  [DEPLOYMENT.md](DEPLOYMENT.md)). The previous release (commit `e46974d`, image
+  `3b5c71e1...`, historical revision `0000004`) is the immediate rollback baseline. The
+  C07 release changed presentation, packaging and documentation only. The component
+  relationships in this document are unchanged.
+- The standalone MCP server (`mcp.py`) is not part of this topology. No application
+  service starts it or calls it.
 - There is no infrastructure-as-code and no CI/CD pipeline. Resources were created
   through the guarded PowerShell runbook.
 
